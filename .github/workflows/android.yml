@@ -1,0 +1,105 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["README.md", "CLAUDE.md", "tools/**", ".gitignore"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Unit tests
+        run: gradle --no-daemon :app:testDebugUnitTest
+
+      - name: Test report on failure
+        if: failure()
+        run: |
+          for f in app/build/test-results/testDebugUnitTest/*.xml; do
+            grep -B1 -A8 "<failure" "$f" || true
+          done
+
+      - name: APKs
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Free disk for the emulator
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/powershell || true
+
+      # Весь путь на поддельном сайте ФНС; настоящий сайт отсюда не вызывается. Снимки — в журнале, метка WWSHOT.
+      - name: Whole path on the emulator (API 34)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disk-size: 3G
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            adb logcat -G 16M || true
+            sleep 15
+            adb shell settings put global hide_error_dialogs 1
+            nohup adb logcat -s WWSHOT:I CHEKI:I AndroidRuntime:E TestRunner:E > /tmp/shots.log 2>&1 &
+            gradle --no-daemon :app:connectedDebugAndroidTest || (echo FAILED > e2e-failed.txt)
+            sleep 5
+            cat /tmp/shots.log
+            grep -rhA6 "<failure" app/build/outputs/androidTest-results | cut -c1-1500 || true
+            test ! -f e2e-failed.txt
+
+  # Версия выходит только по коммиту «release…» и только после зелёных проверок.
+  # Пароль подписи виден только здесь, на чистой машине, где не запускаются сторонние действия.
+  release:
+    needs: check
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+          cache-disabled: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          SIGNING_KEYSTORE: ${{ runner.temp }}/release.p12
+          CERT: 867dfaa6c24d9b3c8b28e5ec713ee6d45c748ea6d645e001d7c25f24ade6a5a7
+        run: |
+          V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          if gh release view "v$V" >/dev/null 2>&1; then echo "v$V уже есть"; exit 0; fi
+          if [ -z "$SIGNING_PASSWORD" ]; then echo "::error::нет секрета SIGNING_PASSWORD"; exit 1; fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in signing/release.p12.enc -out "$SIGNING_KEYSTORE" -pass env:SIGNING_PASSWORD
+          # Счёт сборок здесь начался заново, а телефон не ставит версию с меньшим номером: отсюда +1000.
+          gradle --no-daemon :app:assembleRelease -PversionCode=$((1000 + GITHUB_RUN_NUMBER))
+          rm -f "$SIGNING_KEYSTORE"
+          cp app/build/outputs/apk/release/app-release.apk "Cheki-$V.apk"
+          "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs "Cheki-$V.apk" | tee certs.txt
+          grep -q "$CERT" certs.txt || { echo "::error::подпись не та, обновление не встанет"; exit 1; }
+          gh release create "v$V" "Cheki-$V.apk" --target "$GITHUB_SHA" --title "Чеки $V" --notes-file docs/release-notes.md

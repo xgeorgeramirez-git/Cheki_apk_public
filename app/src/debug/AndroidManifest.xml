@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Только для проверок на эмуляторе: поддельный сайт ФНС живёт на http://127.0.0.1. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application android:networkSecurityConfig="@xml/local_http" android:usesCleartextTraffic="true" tools:replace="android:usesCleartextTraffic" />
+</manifest>

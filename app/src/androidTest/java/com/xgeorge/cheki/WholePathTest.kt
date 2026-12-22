@@ -1,0 +1,174 @@
+package com.xgeorge.cheki
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.util.Base64
+import android.util.Log
+import android.view.View
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+/** Весь путь на эмуляторе: вход в два аккаунта в настоящем WebView, чеки, слетевший вход, нет связи. */
+@RunWith(AndroidJUnit4::class)
+class WholePathTest {
+    private val ins = InstrumentationRegistry.getInstrumentation()
+    private val app: Context = ins.targetContext
+    private val site = FakeSite()
+
+    @Before fun start() {
+        Site.base = site.base
+        shell("pm grant ${app.packageName} android.permission.POST_NOTIFICATIONS")
+    }
+    @After fun stop() { site.stop() }
+
+    private fun shell(c: String) = ins.uiAutomation.executeShellCommand(c).let { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { s -> s.readBytes().decodeToString() } }
+    private fun notes() = Notify.manager(app).activeNotifications.map { it.id }
+
+    @Test fun wholePath() {
+        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        until("главный экран") { top() is MainActivity }
+        shot("1_start")
+
+        login(1, "2_login")
+        until("пошёл сбор за месяц") { ui { Engine.state(1).total > 0 } }
+        until("сбор держит уведомление") { Notify.WORK_ID in notes() }
+        shot("3_first_time")
+        until("первый аккаунт собран") { ui { Engine.state(1).at != null && !Engine.isBusy() } }
+        login(2, null)
+        until("второй аккаунт собран") { ui { Engine.state(2).at != null && !Engine.isBusy() } }
+        until("уведомление о сборе ушло") { Notify.WORK_ID !in notes() }
+
+        assertEquals("все месяцы", 12 to 3, Engine.book(1).count() to Engine.book(2).count())
+        assertEquals("чек без состава виден", 1, Engine.book(2).all().count { it.items == null })
+        assertEquals("ключи перепутались", 2, Engine.knownKeys().size)
+        assertTrue(site.badRequests.isEmpty())
+        val stored = File(app.dataDir, "shared_prefs").walk().filter { it.isFile }.joinToString { it.readText() } + Journal.text()
+        assertFalse("ключ лежит открытым текстом", "refresh-" in stored)
+
+        assertEquals("код ещё не вставлен — это не ошибка", Server.NEW, ui { Engine.server() })
+        shot("4_no_server")
+        paste("случайный текст")
+        assertEquals(Server.NEW, ui { Engine.server() })
+        shot("4a_wrong_text")
+        paste(site.serverCode)
+        until("сервер молчит") { ui { Engine.server() == Server.FAILED } }
+        assertTrue("карточка ушла", find("server") == null)
+        site.serverOn = true
+        ui { Engine.connect(site.serverCode.dropLast(1) + "0") }
+        until("код не подошёл") { ui { Engine.server() == Server.DENIED } }
+        until("карточка вернулась") { find("server") != null }
+        assertEquals("по чужому коду ничего не ушло", 0, site.accepted.size)
+        shot("4b_denied")
+        paste(site.serverCode)
+        until("после вставки всё уходит само") { ui { Engine.state(1).sent == 12 && Engine.state(2).sent == 3 } }
+        val vault = File(app.dataDir, "shared_prefs").walk().filter { it.isFile }.joinToString { it.readText() } + Journal.text()
+        assertFalse("код сервера лежит открытым текстом", "probnyi-klyuch" in vault)
+        click("collect")
+        until("чеки ушли на сервер") { ui { Engine.server() == Server.OK && !Engine.isBusy() } }
+        assertEquals(12 to 3, ui { Engine.state(1).sent to Engine.state(2).sent })
+        assertEquals("общий чек ушёл один раз", 14, site.accepted.size)
+        assertEquals(14, site.accepted.toSet().size)
+        assertEquals("повтор добавил дубли", 0 to 0, ui { Engine.state(1).added to Engine.state(2).added })
+        shot("5_sent")
+
+        click("list1")
+        until("список") { top() is ReceiptsActivity && find("receipts") != null }
+        shot("6_receipts")
+        top()!!.let { list -> ui { list.finish() } }
+        until("назад") { top() is MainActivity }
+
+        site.kill(1)
+        assertTrue("ежедневный сбор назначен", shell("cmd jobscheduler run -f ${app.packageName} ${DailyJob.ID}").contains("Running job"))
+        until("сбор по расписанию") { "сбор по расписанию" in Journal.text() }
+        until("второй вход слетел") { ui { Engine.state(2).login == Login.LOST && !Engine.isBusy() } }
+        assertEquals("лишнего на сервер не ушло", 14, site.accepted.size)
+        assertEquals("первый не задет", Login.OK, ui { Engine.state(1).login })
+        assertEquals("чеки остались", 3, Engine.book(2).count())
+        until("уведомление о входе") { 2 in notes() }
+        shot("7_lost")
+        login(2, null)
+        until("вошла заново") { ui { Engine.state(2).login == Login.OK && !Engine.isBusy() } }
+        assertFalse("уведомление о входе убрано", 2 in notes())
+        assertEquals("чужой вход остался в браузере", 0, site.dirtyLogins)
+
+        site.broken = true
+        click("collect")
+        until("сайт отвечает заглушкой") { ui { Engine.state(1).trouble == Trouble.REFUSED && !Engine.isBusy() } }
+        assertEquals("заглушка — это не слетевший вход", Login.OK, ui { Engine.state(1).login })
+        assertTrue("можно войти заново", find("login1") != null)
+        site.broken = false
+
+        site.stop()
+        click("collect")
+        until("нет связи") { ui { Engine.state(1).trouble == Trouble.NO_CONNECTION && !Engine.isBusy() } }
+        assertEquals("нет связи — это не слетевший вход", Login.OK, ui { Engine.state(1).login })
+        shot("8_offline")
+        Log.i("CHEKI", "journal " + Journal.text().replace("\n", " | "))
+    }
+
+    private fun login(a: Int, picture: String?) {
+        click("login$a")
+        until("окно входа") { top() is LoginActivity }
+        val w = (top() as LoginActivity).web
+        until("страница входа") { ui { (w.context as LoginActivity).ready && w.progress == 100 } }
+        Thread.sleep(1500)
+        picture?.let(::shot)
+        ui { w.evaluateJavascript("document.getElementById('go').click()", null) }
+        until("окно закрылось само") { top() is MainActivity }
+    }
+
+    private fun paste(s: String) {
+        ui { app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", s)) }
+        click("server")
+    }
+
+    private fun top(): Activity? = ui { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
+
+    private fun click(tag: String) {
+        until("кнопка $tag") { find(tag) != null }
+        ui { find0(tag)!!.performClick() }
+    }
+    private fun find(tag: String) = ui { find0(tag) }
+    private fun find0(tag: String): View? =
+        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()?.window?.decorView?.findViewWithTag(tag)
+
+    private fun <T> ui(f: () -> T): T {
+        var r: Result<T>? = null
+        ins.runOnMainSync { r = runCatching(f) }
+        return r!!.getOrThrow()
+    }
+
+    private fun until(what: String, f: () -> Boolean) {
+        val end = System.currentTimeMillis() + 120_000
+        while (!f()) {
+            check(System.currentTimeMillis() < end) { "не дождались: $what; ${Journal.text()}" }
+            Thread.sleep(150)
+        }
+    }
+
+    /** Снимок уходит в журнал сборки частями: файлы сборки из рабочей среды не скачать. */
+    private fun shot(name: String) {
+        ins.waitForIdleSync()
+        Thread.sleep(3000)
+        val b = ins.uiAutomation.takeScreenshot()
+        val small = Bitmap.createScaledBitmap(b.copy(Bitmap.Config.ARGB_8888, false), 540, b.height * 540 / b.width, true)
+        val o = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+        val parts = Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP).chunked(3000)
+        parts.forEachIndexed { i, c -> Log.i("WWSHOT", "$name|$i|${parts.size}|$c"); if (i % 20 == 19) Thread.sleep(20) }
+    }
+}

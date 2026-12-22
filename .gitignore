@@ -1,0 +1,12 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+__pycache__/
+# выгрузки и чеки сюда не класть
+*.xlsx
+cheki_*.json
+cheki_istoriya*
