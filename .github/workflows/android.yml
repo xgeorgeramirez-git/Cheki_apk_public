@@ -3,7 +3,6 @@ name: Android
 on:
   push:
     branches: [main]
-    paths-ignore: ["README.md", "CLAUDE.md", "tools/**", ".gitignore"]
   workflow_dispatch:
 
 permissions:
