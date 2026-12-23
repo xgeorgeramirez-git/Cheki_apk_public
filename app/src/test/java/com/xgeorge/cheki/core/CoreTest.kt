@@ -326,6 +326,8 @@ class CoreTest {
         assertFalse("ни разрешения, ни дела", Daily.trusted(false, false, false, false))
         assertFalse("раньше работало, а вчера нет", Daily.trusted(false, true, true, true))
         assertFalse("телефон запретил фон", Daily.trusted(true, true, true, false))
+        assertTrue("владелец подтвердил", Daily.trusted(true, false, false, false, confirmed = true))
+        assertFalse("подтвердил, но проверка пропала", Daily.trusted(false, true, true, true, confirmed = true))
         assertFalse("сутки с хвостом — ещё не пропуск", Daily.missed(now, listOf(now - 29 * h, null)))
         assertTrue(Daily.missed(now, listOf(now - h, now - 30 * h)))
     }

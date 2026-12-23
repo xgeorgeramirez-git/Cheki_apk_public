@@ -26,8 +26,10 @@ object Daily {
     /**
      * Можно ли надеяться на работу в фоне. Прошивки прячут свои переключатели от приложений, поэтому
      * главное — дело: сработало само и с тех пор не пропускало — значит, всё включено.
+     * Владелец сказал «уже включено» — верим, пока проверка не пропадёт.
      */
-    fun trusted(limited: Boolean, allowed: Boolean, worked: Boolean, missed: Boolean) = !limited && !missed && (allowed || worked)
+    fun trusted(limited: Boolean, allowed: Boolean, worked: Boolean, missed: Boolean, confirmed: Boolean = false) =
+        !missed && (confirmed || !limited && (allowed || worked))
 }
 
 data class NewReceipt(val key: String, val shop: String, val sum: Double)
