@@ -2,6 +2,8 @@ package com.xgeorge.cheki.core
 
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 
 /** Чеки одного аккаунта на телефоне: один чек — один файл. Ничего не удаляет. */
@@ -21,11 +23,21 @@ class ReceiptBook(private val dir: File) {
         if (fiscal == null && f.exists()) return
         dir.mkdirs()
         val tmp = File(dir, f.name + ".tmp")
-        tmp.writeText(JSONObject().put("receipt", receipt).put("fiscal", fiscal ?: JSONObject.NULL).toString())
+        val text = JSONObject().put("receipt", receipt).put("fiscal", fiscal ?: JSONObject.NULL).toString()
+        // Сначала на диск, потом имя: телефон, севший в эту секунду, не оставит вместо чека пустой файл.
+        FileOutputStream(tmp).use { it.write(text.toByteArray()); it.fd.sync() }
         check(tmp.renameTo(f)) { "чек не записался" }
         // Дошли товары к чеку, который уже отправлен без них: его надо отправить ещё раз.
         mark(f.name).delete()
     }
+
+    /**
+     * Файлы, которые телефон не дописал: один такой останавливал бы и сбор, и отправку. Они откладываются, а не удаляются,
+     * чек заново придёт из ФНС. Возвращает, сколько нашлось.
+     */
+    fun heal(): Int = names().map { File(dir, it) }.filterNot(::whole).onEach { it.renameTo(File(it.path + ".broken")) }.size
+
+    private fun whole(f: File) = f.length() > 1 && RandomAccessFile(f, "r").use { it.seek(it.length() - 1); it.read() == '}'.code }
 
     fun all(): List<ReceiptView> = names().map { ReceiptView.of(raw(it)) }.sortedByDescending { it.date }
 

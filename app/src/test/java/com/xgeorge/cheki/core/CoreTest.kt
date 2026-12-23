@@ -69,6 +69,27 @@ class CoreTest {
         assertEquals(listOf(Item("Хлеб", 2.0, 10.5)), v.items)
     }
 
+    @Test fun `недописанный файл не останавливает сбор, чек приходит заново`() {
+        val d = dir(); val book = ReceiptBook(d)
+        fun r(k: String) = JSONObject().put("key", k)
+        listOf("a", "b", "c").forEach { book.put(r(it), JSONObject().put("totalSum", 1)); }
+        book.unsent().forEach(book::markSent)
+        val (one, two) = d.listFiles { _, n -> n.endsWith(".json") }!!.sorted()
+        one.writeText(""); two.writeBytes(ByteArray(40))
+        assertEquals(2, book.heal())
+        assertEquals(1, book.count()); assertEquals(1, book.all().size); assertEquals(0, book.heal())
+        assertEquals("не удалены, а отложены", 2, d.list()!!.count { it.endsWith(".broken") })
+        val lost = listOf("a", "b", "c").filter { !book.isComplete(it) }
+        assertEquals(2, lost.size)
+        lost.forEach { book.put(r(it), JSONObject().put("totalSum", 1)) }
+        assertEquals("заново пришедшие проверятся перед отправкой", 2, book.unsent().size)
+    }
+
+    @Test fun `весь период перепроверяется раз в месяц в фоне и реже с экрана`() {
+        val day = 24 * Daily.HOUR
+        assertEquals(listOf(false, true, false, true), listOf(29 to false, 30 to false, 44 to true, 45 to true).map { (d, s) -> Daily.deep(d * day + 5, 5, s) })
+    }
+
     @Test fun `повтор ничего не добавляет и не качает товары заново`() {
         val f = FakeFns(3)
         val book = ReceiptBook(dir())
@@ -315,7 +336,7 @@ class CoreTest {
 
     @Test fun `коды перед товаром сняты, числа из названия остались`() {
         for ((from, to) in mapOf("4607001771562 Молоко" to "Молоко", "000123456 - Хлеб" to "Хлеб", "[M+] Вода" to "Вода", "+-?? Конфеты" to "Конфеты",
-            "200 салфеток" to "200 салфеток", "3000 слов" to "3000 слов", "28SEEDS" to "28SEEDS", "4607001771562" to "4607001771562"))
+            "200 салфеток" to "200 салфеток", "3000 слов" to "3000 слов", "28SEEDS" to "28SEEDS", "4607001771562" to "4607001771562", "Огурцы гладкие,шт" to "Огурцы гладкие", "Банан, шт" to "Банан, шт"))
             assertEquals(from, to, Shops.goods(from))
     }
 

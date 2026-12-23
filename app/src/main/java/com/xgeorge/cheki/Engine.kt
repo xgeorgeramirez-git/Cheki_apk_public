@@ -243,13 +243,18 @@ object Engine {
             val today = LocalDate.now()
             val done = prefs.getStringSet("$MONTHS$a", emptySet()).orEmpty().toMutableSet()
             val last = prefs.getLong("at$a", 0).takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() }
+            val now = System.currentTimeMillis()
+            book.heal().let { if (it > 0) { Journal.add("аккаунт $a: недописанных файлов $it, забираю эти чеки заново"); prefs.edit().putLong("deep$a", 0).commit() } }
             val months = Months.todo(today, done, last)
+            // Давние месяцы проверяются следом: если телефон оборвёт, сегодняшняя проверка уже засчитана.
+            val deep = last != null && (prefs.getLong("deep$a", 0) == 0L || Daily.deep(now, prefs.getLong("deep$a", 0), App.shown > 0))
+            val old = if (deep) Months.todo(today, emptySet()) - months.toSet() else emptyList()
             var added = 0
-            months.forEachIndexed { i, m ->
+            fun check(i: Int, m: java.time.YearMonth) {
                 val (start, end) = Months.range(m)
                 val name = Months.name(m, today)
                 val before = book.count()
-                fun part(k: Float) = from + share * (i + k) / months.size
+                fun part(k: Float) = from + share * (i + k) / (months.size + old.size)
                 val r = collect(client, book, start, end, { stopping }, { new ->
                     onNew()
                     // Первый раз «новые» — это весь год: выделять нечего.
@@ -266,9 +271,19 @@ object Engine {
                 done += m.toString()
                 prefs.edit().putStringSet("$MONTHS$a", done.toSet()).commit()
             }
-            Journal.add("аккаунт $a: собрано, новых $added, всего ${book.count()}")
-            edit.putLong("at$a", System.currentTimeMillis()).putInt("added$a", added).putInt("trouble$a", Trouble.NONE.ordinal)
+            months.forEachIndexed(::check)
             result = "ok"
+            edit.putLong("at$a", System.currentTimeMillis()).putInt("trouble$a", Trouble.NONE.ordinal)
+            try {
+                old.forEachIndexed { i, m -> check(months.size + i, m) }
+                if (deep || last == null) edit.putLong("deep$a", now)
+            } catch (e: FnsException.LoginLost) {
+                throw e
+            } catch (e: Exception) {
+                Journal.add("аккаунт $a: давние месяцы проверю в другой раз, ${e.message}")
+            }
+            edit.putInt("added$a", added)
+            Journal.add("аккаунт $a: собрано, новых $added, всего ${book.count()}")
         } catch (e: Stopped) {
             Journal.add("аккаунт $a: сбор прерван, продолжу позже")
         } catch (e: FnsException.LoginLost) {

@@ -34,6 +34,9 @@ class Shops(private val file: File) {
         private val MARK = Regex("^(?:\\[[MМ][+-]?]|[+*?#=-]{2,})\\s*")
         private val CODE = Regex("^(?:\\d{6,14}(?:\\s+-)?|\\d{5,}-\\d{4,}|\\d{3,14}\\s+-)\\s+(?=.*[A-Za-zА-Яа-яЁё])")
 
+        /** «Огурцы,шт» — приписка кассы. «Банан, шт» — цена за штуку, её с килограммом не путать. */
+        private val TAIL = Regex("(?<=\\S),(?:шт|кг)\\.?$")
+
         fun plain(legal: String): String {
             PERSON.find(legal)?.let { return "ИП " + it.groupValues[1].name() }
             val s = legal.replace(FORM, " ").replace(Regex("[«»\"“”']"), " ").replace(Regex("\\s+"), " ").trim(' ', ',', '.', '-')
@@ -42,7 +45,7 @@ class Shops(private val file: File) {
         }
 
         /** Касса ставит перед товаром штрихкод и свои отметки: на экране они не нужны. */
-        fun goods(name: String): String = name.trim().replace(MARK, "").replace(CODE, "")
+        fun goods(name: String): String = name.trim().replace(MARK, "").replace(CODE, "").replace(TAIL, "")
 
         private val RU = Locale("ru")
         private fun String.name() = lowercase(RU).replaceFirstChar { it.titlecase(RU) }
