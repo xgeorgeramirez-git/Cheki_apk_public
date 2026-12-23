@@ -29,6 +29,7 @@ import com.xgeorge.cheki.Ui.chip
 import com.xgeorge.cheki.Ui.column
 import com.xgeorge.cheki.Ui.display
 import com.xgeorge.cheki.Ui.dp
+import com.xgeorge.cheki.Ui.link
 import com.xgeorge.cheki.Ui.row
 import com.xgeorge.cheki.Ui.text
 import com.xgeorge.cheki.Ui.tile
@@ -49,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var night: View
     private lateinit var nightTitle: TextView
     private lateinit var nightText: TextView
+    private lateinit var nightOk: TextView
     private lateinit var cards: Map<Int, AccountCard>
     private val main = Handler(Looper.getMainLooper())
     private val redraw = { draw() }
@@ -114,6 +116,8 @@ class MainActivity : Activity() {
             addView(nightTitle)
             addView(nightText, wide().apply { topMargin = dp(4) })
             addView(button("Настроить", 17f, 50, 14, Ui.BLUE).apply { setOnClickListener { startActivity(Intent(context, SettingsActivity::class.java)) } }, wide().apply { topMargin = dp(12) })
+            nightOk = link("").apply { tag = "confirm"; setOnClickListener { Engine.confirm() } }
+            addView(nightOk, wide().apply { topMargin = dp(4) })
         }
         content.addView(night, wide())
 
@@ -193,7 +197,8 @@ class MainActivity : Activity() {
         night.visibility = if (askNight) View.VISIBLE else View.GONE
         nightTitle.text = if (Engine.missed()) "Вчера приложение само не сработало" else "Разрешите работу в фоне"
         nightText.text = if (Engine.missed()) "Чеки не пропали, сейчас всё догоню. Проверьте разрешения, чтобы это не повторилось."
-            else "Тогда чеки будут отправляться раз в сутки сами. Уже разрешили — нажмите «Проверить» в настройках."
+            else "Тогда чеки будут отправляться раз в сутки сами."
+        nightOk.text = if (Engine.missed()) "Понятно, скрыть" else "Уже включено, скрыть"
         cards.forEach { (a, c) -> c.show(states.getValue(a)) }
     }
 

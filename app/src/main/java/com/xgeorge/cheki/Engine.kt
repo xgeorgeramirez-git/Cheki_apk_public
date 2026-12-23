@@ -11,6 +11,7 @@ import com.xgeorge.cheki.core.NewList
 import com.xgeorge.cheki.core.NewReceipt
 import com.xgeorge.cheki.core.Pace
 import com.xgeorge.cheki.core.ReceiptBook
+import com.xgeorge.cheki.core.ReceiptView
 import com.xgeorge.cheki.core.Sender
 import com.xgeorge.cheki.core.SentList
 import com.xgeorge.cheki.core.ServerCode
@@ -48,6 +49,8 @@ data class AccountState(
     val queued: Boolean = false,
     /** Появились с тех пор, как владелец открывал список. */
     val news: List<NewReceipt> = emptyList(),
+    /** Самый свежий чек: магазин, сумма, дата. */
+    val latest: ReceiptView? = null,
 )
 
 enum class Stage { IDLE, ASK, FETCH, SEND }
@@ -75,6 +78,7 @@ object Engine {
     private val states = mutableMapOf<Int, AccountState>()
     private val listeners = mutableSetOf<() -> Unit>()
     @Volatile private var stopping = false
+    private val latest = java.util.concurrent.ConcurrentHashMap<Int, ReceiptView>()
     /** Меняется только в главном потоке. */
     var work = Work()
         private set
@@ -84,6 +88,8 @@ object Engine {
         vault = Vault(app)
         sent = SentList(File(app.filesDir, "sent.txt"))
         ACCOUNTS.forEach { states[it] = read(it) }
+        // Чеков больше тысячи, это несколько секунд: читаются в стороне от экрана.
+        worker.execute { ACCOUNTS.forEach { a -> findLatest(a); main.post { states[a] = state(a).copy(latest = latest[a]) } }; main.post { tell() } }
     }
 
     /** Все открытые методы вызываются из главного потока. */
@@ -98,7 +104,7 @@ object Engine {
         val at = prefs.getLong("at$a", 0).takeIf { it > 0 && whole }
             ?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault()) }
         val trouble = Trouble.entries.getOrElse(prefs.getInt("trouble$a", 0)) { Trouble.NONE }
-        return AccountState(login, at, prefs.getInt("added$a", 0), book(a).count(), book(a).sentCount(), trouble, name = name(a), news = news(a).all())
+        return AccountState(login, at, prefs.getInt("added$a", 0), book(a).count(), book(a).sentCount(), trouble, name = name(a), news = news(a).all(), latest = latest[a])
     }
 
     fun state(account: Int) = states.getValue(account)
@@ -133,6 +139,9 @@ object Engine {
     /** Приложение открыли, а сутки назад оно само не сработало. Помнится, пока снова не сработает. */
     fun noteMissed() { if (Daily.missed(System.currentTimeMillis(), checks())) prefs.edit().putBoolean("missed", true).commit() }
     fun missed() = prefs.getBoolean("missed", false)
+    /** «Уже включено»: предупреждение уходит и вернётся, только если проверка правда пропадёт. */
+    fun confirm() { prefs.edit().putBoolean("confirmed", true).putBoolean("missed", false).commit(); tell() }
+    fun confirmed() = prefs.getBoolean("confirmed", false)
     fun listen(l: () -> Unit) { listeners += l }
     fun forget(l: () -> Unit) { listeners -= l }
     fun book(account: Int) = ReceiptBook(File(app.filesDir, "receipts/$account"))
@@ -270,8 +279,11 @@ object Engine {
             result = "refused"
         }
         edit.commit()
+        findLatest(a)
         return result
     }
+
+    private fun findLatest(a: Int) { runCatching { book(a).all().firstOrNull() }.getOrNull()?.let { latest[a] = it } }
 
     private fun sender(code: ServerCode) = Sender(code.url, code.key, HttpTransport, sent) { Journal.add(it) }
 

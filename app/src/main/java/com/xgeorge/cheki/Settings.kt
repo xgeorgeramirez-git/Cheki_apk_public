@@ -41,7 +41,7 @@ object Background {
     fun allowed(c: Context) = c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName) &&
         !limited(c)
     private fun limited(c: Context) = c.getSystemService(ActivityManager::class.java).isBackgroundRestricted
-    fun trusted(c: Context) = Daily.trusted(limited(c), allowed(c), Engine.lastAuto() != null, Engine.missed())
+    fun trusted(c: Context) = Daily.trusted(limited(c), allowed(c), Engine.lastAuto() != null, Engine.missed(), Engine.confirmed())
 
     /** Системное окно «Разрешить работу в фоне?». Нет его — страница приложения в настройках. */
     fun ask(a: Activity) {
@@ -111,7 +111,8 @@ class SettingsActivity : Activity() {
         val today = LocalDate.now()
         val trusted = Background.trusted(this)
         // Сработало само — значит, переключатели включены, даже если прошивка об этом не говорит.
-        val proven = trusted && Engine.lastAuto() != null
+        val proven = trusted && (Engine.lastAuto() != null || Engine.confirmed())
+        val why = if (Engine.lastAuto() != null) "Приложение срабатывает само" else "Вы подтвердили, что включено"
         val ready = Background.allowed(this) || proven
         val auto = Engine.lastAuto()
         daily.removeAllViews()
@@ -122,10 +123,12 @@ class SettingsActivity : Activity() {
             else -> "Следующая проверка ${if (next.toLocalDate() == today) "сегодня" else "завтра"} около ${"%02d:%02d".format(next.hour, next.minute)}. Нажимать ничего не надо."
         }, 15f, 400, Ui.SOFT), wide().apply { topMargin = dp(4) })
 
-        item(ready, "Работа без ограничений", if (ready) (if (proven) "Приложение срабатывает само" else "Телефон не усыпляет приложение") else "Сейчас телефон может усыпить приложение, и чеки не уйдут", if (ready) null else "Разрешить", "battery") { Background.ask(this) }
+        item(ready, "Работа без ограничений", if (ready) (if (proven) why else "Телефон не усыпляет приложение") else "Сейчас телефон может усыпить приложение, и чеки не уйдут", if (ready) null else "Разрешить", "battery") { Background.ask(this) }
         val notes = Notify.manager(this).areNotificationsEnabled()
         item(notes, "Уведомления", if (notes) "Придут, если слетит вход в ФНС" else "Без них не узнать, что вход слетел", if (notes) null else "Включить", "notes") { askNotes() }
-        if (Background.hasOwnRules()) item(if (proven) true else null, "Автозапуск", if (proven) "Приложение срабатывает само, значит он включён" else "На вашем телефоне это отдельный переключатель: найдите в списке «Чеки» и включите. Приложению он не виден. Уже включили — нажмите «Проверить» ниже.", if (proven) null else "Открыть", "autostart") { Background.autostart(this) }
+        if (Background.hasOwnRules()) item(if (proven) true else null, "Автозапуск", if (proven) why else "На вашем телефоне это отдельный переключатель: найдите в списке «Чеки» и включите. Приложению он не виден.", if (proven) null else "Открыть", "autostart") { Background.autostart(this) }
+
+        if (!trusted) daily.addView(link("Всё уже включено").apply { tag = "confirm2"; setOnClickListener { Engine.confirm() } }, wide().apply { topMargin = dp(8) })
 
         val worked = probing > 0 && auto != null && auto.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() > probing
         item(

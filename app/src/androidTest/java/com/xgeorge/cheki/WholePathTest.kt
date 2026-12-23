@@ -130,6 +130,9 @@ class WholePathTest {
         // Работа в фоне: настройки, расписание, будильник, перезагрузка.
         assertTrue("без разрешения приложение предупреждает", ui { find0("night")!!.isShown })
         shot("6e_night")
+        click("confirm")
+        until("«уже включено» убирает плашку") { ui { !find0("night")!!.isShown } }
+        ui { app.getSharedPreferences("state", 0).edit().remove("confirmed").commit() }
         click("settings")
         until("настройки") { top() is SettingsActivity && find("battery") != null }
         shot("6f_settings")

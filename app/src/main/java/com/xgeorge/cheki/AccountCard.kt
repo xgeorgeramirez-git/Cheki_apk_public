@@ -16,6 +16,7 @@ import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
 import com.xgeorge.cheki.Ui.button
 import com.xgeorge.cheki.Ui.card
@@ -42,18 +43,19 @@ class AccountCard(private val screen: Activity, private val a: Int) : LinearLayo
         setPadding(context.dp(11), context.dp(8), context.dp(11), context.dp(8))
         visibility = View.GONE
     }
+    /** Подробности: название слева, значение справа. */
+    private val facts = context.column(9).apply { setPadding(0, context.dp(14), 0, context.dp(2)) }
     private val news = context.column()
     private val login = context.button("Войти", 17f, 50, 14, Ui.CORAL).apply {
         tag = "login$a"
         setOnClickListener { screen.startActivity(Intent(screen, LoginActivity::class.java).putExtra("account", a)) }
     }
-    private val total = context.text("", 15f, 500, Ui.BLUE)
     private val open = context.row().apply {
         tag = "list$a"
         minimumHeight = context.dp(48)
         isClickable = true; isFocusable = true
-        addView(context.text("Все чеки", 15f, 500, Ui.BLUE), LP(0, WRAP_CONTENT, 1f))
-        addView(total)
+        addView(context.text("Посмотреть чеки", 15f, 500, Ui.BLUE), LP(0, WRAP_CONTENT, 1f))
+        addView(context.text("›", 19f, 500, Ui.BLUE))
         setOnClickListener { screen.startActivity(Intent(screen, ReceiptsActivity::class.java).putExtra("account", a)) }
     }
     private var shown: List<NewReceipt> = emptyList()
@@ -78,6 +80,7 @@ class AccountCard(private val screen: Activity, private val a: Int) : LinearLayo
             addView(context.column().apply { addView(title); addView(line) }, LP(0, WRAP_CONTENT, 1f))
             addView(plus)
         }, wide())
+        addView(facts, wide())
         addView(news, wide())
         addView(login, wide().apply { topMargin = context.dp(12); bottomMargin = context.dp(12) })
         addView(DivideLine(context), wide(context.dp(1)).apply { topMargin = context.dp(10) })
@@ -101,7 +104,7 @@ class AccountCard(private val screen: Activity, private val a: Int) : LinearLayo
             s.login == Login.LOST -> "Вход в ФНС слетел"
             s.trouble == Trouble.NO_CONNECTION -> "Нет связи с ФНС"
             s.trouble == Trouble.REFUSED -> "ФНС ответила ошибкой"
-            s.at != null -> "Проверен: " + Fmt.moment(s.at, LocalDate.now())
+            s.at != null -> "Вход в порядке"
             else -> "Первая проверка ещё не закончена"
         }
         // Сайт мог показать новое окно, на которое надо ответить: тогда помогает только повторный вход.
@@ -111,10 +114,33 @@ class AccountCard(private val screen: Activity, private val a: Int) : LinearLayo
         login.contentDescription = "${login.text}, ${s.name}"
         val some = if (s.count > 0) View.VISIBLE else View.GONE
         open.visibility = some; getChildAt(childCount - 2).visibility = some
-        total.text = "${Fmt.count(s.count)}  ›"
-        open.contentDescription = "Все чеки, ${s.count}"
+        open.contentDescription = "Посмотреть чеки, ${s.count}"
+        details(s)
         lines(s.news)
         paint(s)
+    }
+
+    private fun details(s: AccountState) {
+        val today = LocalDate.now()
+        val rows = if (s.count == 0 && s.at == null) emptyList() else listOfNotNull(
+            "Последняя проверка" to (s.at?.let { Fmt.moment(it, today) } ?: "ещё не закончена"),
+            ("Добавилось в прошлый раз" to Fmt.count(s.added)).takeIf { s.at != null },
+            "Всего чеков" to Fmt.count(s.count),
+            ((if (s.sent < s.count) "На сайте, остальные ждут" else "На сайте") to Fmt.count(s.sent)).takeIf { Engine.server() != Server.NEW },
+            s.latest?.let { "Последний чек" to Fmt.receiptDate(it.date, today) },
+            s.latest?.let { it.shop to (if (it.isRefund) "возврат " else "") + Fmt.money(it.total) },
+        )
+        facts.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
+        while (facts.childCount > rows.size) facts.removeViewAt(facts.childCount - 1)
+        while (facts.childCount < rows.size) facts.addView(LinearLayout(context).apply {
+            addView(context.text("", 15f, 400, Ui.SOFT), LP(0, WRAP_CONTENT, 1f).apply { marginEnd = context.dp(12) })
+            addView(context.text("", 15f, 600))
+        }, wide())
+        rows.forEachIndexed { i, (name, value) ->
+            val row = facts.getChildAt(i) as LinearLayout
+            (row.getChildAt(0) as TextView).let { if (it.text.toString() != name) it.text = name }
+            (row.getChildAt(1) as TextView).let { if (it.text.toString() != value) it.text = value }
+        }
     }
 
     private fun lines(list: List<NewReceipt>) {
