@@ -58,7 +58,7 @@ jobs:
             adb logcat -G 16M || true
             sleep 15
             adb shell settings put global hide_error_dialogs 1
-            nohup adb logcat -s WWSHOT:I CHEKI:I AndroidRuntime:E TestRunner:E > /tmp/shots.log 2>&1 &
+            nohup adb logcat -s WWSHOT:I CHEKI:I AndroidRuntime:E TestRunner:E libc:F DEBUG:F ActivityManager:W chromium:E > /tmp/shots.log 2>&1 &
             gradle --no-daemon :app:connectedDebugAndroidTest || (echo FAILED > e2e-failed.txt)
             sleep 5
             cat /tmp/shots.log
