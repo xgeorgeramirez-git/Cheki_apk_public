@@ -43,6 +43,9 @@ class WholePathTest {
     @Test fun wholePath() {
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         until("главный экран") { top() is MainActivity }
+        // Окно «Pixel Launcher не отвечает» забирает фокус, и буфер обмена не читается: чужим ошибкам на экране не место.
+        ins.uiAutomation.executeShellCommand("settings put global hide_error_dialogs 1").close()
+        ins.uiAutomation.executeShellCommand("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS").close()
         shot("1_start")
 
         login(1, "2_login")
