@@ -106,7 +106,7 @@ class WholePathTest {
         // Пробили два чека: видно, как они идут, и карточка их выделяет.
         site.extra = 2; site.delayMs = 700
         click("collect")
-        until("забираю") { ui { Engine.work.stage == Stage.FETCH } }
+        until("забираю") { ui { Engine.work.stage == com.xgeorge.cheki.Stage.FETCH } }
         shot("6b_fetch", 300)
         until("новые дошли") { ui { !Engine.isBusy() } }
         site.delayMs = 0
