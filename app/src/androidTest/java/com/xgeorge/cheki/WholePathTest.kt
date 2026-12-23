@@ -69,6 +69,7 @@ class WholePathTest {
         paste(site.serverCode)
         until("сервер молчит") { ui { Engine.server() == Server.FAILED } }
         assertFalse("карточка ушла", ui { find0("server")!!.isShown })
+        Thread.sleep(2000)      // второй аккаунт тоже должен получить отказ, пока сервера нет
         site.serverOn = true
         ui { Engine.connect(site.serverCode.dropLast(1) + "0") }
         until("код не подошёл") { ui { Engine.server() == Server.DENIED } }
