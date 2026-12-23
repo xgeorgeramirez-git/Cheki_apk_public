@@ -230,7 +230,7 @@ class MainActivity : Activity() {
             bad != null -> say(bad.first, if (fresh > 0) "${word(fresh)}. ${bad.second}" else bad.second)
             fresh > 0 -> say(word(fresh), home, Ui.GREEN)
             w.end == End.NEW -> say(word(w.found), home, Ui.GREEN)
-            done -> say("Новых чеков нет", "Всё, что было, уже на сайте")
+            done -> say("Новых чеков нет", if (waiting == 0 && Engine.server() == Server.OK) "Всё, что было, уже на сайте" else home)
             else -> say(if (waiting == 0 && all > 0) "Всё на сайте" else Fmt.count(all, "чек", "чека", "чеков"), if (waiting == 0 && all > 0) Fmt.count(all, "чек", "чека", "чеков") + " всего" else home)
         }
         when {

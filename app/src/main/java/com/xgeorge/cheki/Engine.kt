@@ -162,7 +162,7 @@ object Engine {
     }
 
     /** Приложение открыли, а раз в день оно само не сработало: телефон мог запретить работу в фоне. */
-    fun collectIfOld() { if (due() && work.end != End.REFUSED) collect() }
+    fun collectIfOld() { if (!isBusy() && due() && work.end != End.REFUSED) collect() }
 
     /** Приложение на экране: сбор идёт под постоянным уведомлением, и его можно свернуть. */
     fun collect(accounts: List<Int> = ACCOUNTS) {
