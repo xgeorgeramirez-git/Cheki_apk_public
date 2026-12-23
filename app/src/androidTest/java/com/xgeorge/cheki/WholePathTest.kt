@@ -71,7 +71,7 @@ class WholePathTest {
         assertFalse("карточка ушла", ui { find0("server")!!.isShown })
         Thread.sleep(2000)      // второй аккаунт тоже должен получить отказ, пока сервера нет
         site.serverOn = true
-        ui { Engine.connect(site.serverCode.dropLast(1) + "0") }
+        ui { Engine.connect(site.serverCode.dropLast(1) + "0") }; pasted++
         until("код не подошёл") { ui { Engine.server() == Server.DENIED } }
         until("карточка вернулась") { ui { find0("server")!!.isShown } }
         assertEquals("по чужому коду ничего не ушло", 0, site.accepted.size)
@@ -200,7 +200,14 @@ class WholePathTest {
     private fun paste(s: String) {
         ui { app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", s)) }
         click("server")
+        // Эмулятор показывает поверх экрана окошко «скопировано», и буфер в этот миг не читается: нажимаем ещё раз.
+        if ("#" in s) repeat(8) { n ->
+            if (Journal.text().split("код сервера вставлен").size - 1 > pasted) { pasted++; return }
+            Thread.sleep(1500)
+            if (n < 7 && Journal.text().split("код сервера вставлен").size - 1 == pasted) ui { find0("server")?.performClick() }
+        }
     }
+    private var pasted = 0
 
     private fun top(): Activity? = ui { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
 
