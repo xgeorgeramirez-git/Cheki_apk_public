@@ -89,7 +89,7 @@ class WholePathTest {
         assertEquals("общий чек ушёл один раз", 14, site.accepted.size)
         assertEquals(14, site.accepted.toSet().size)
         assertEquals("повтор добавил дубли", 0 to 0, ui { Engine.state(1).added to Engine.state(2).added })
-        ui { words(top()!!.window.decorView) }.let { all ->
+        top()!!.let { t -> ui { words(t.window.decorView) } }.let { all ->
             assertTrue("последний чек: магазин и сумма", "Последний чек" in all && all.any { it.endsWith(", 1\u00A0840,50\u00A0₽") })
             assertTrue("на главном экране нет ООО", all.none { "ООО" in it })
         }
@@ -97,8 +97,8 @@ class WholePathTest {
 
         click("list1")
         until("список") { top() is ReceiptsActivity && find("receipts") != null }
-        until("чеки нарисованы") { ui { words(find("receipts")!!) }.any { "Лавка у дома" in it } }
-        ui { words(find("receipts")!!) }.let { all ->
+        until("чеки нарисованы") { find("receipts")!!.let { v -> ui { words(v) } }.any { "Лавка у дома" in it } }
+        find("receipts")!!.let { v -> ui { words(v) } }.let { all ->
             assertTrue("штрихкод перед товаром", all.none { Regex("^\\d{6,} ").containsMatchIn(it) } && all.any { it.startsWith("Молоко") })
             assertTrue("продавец по закону — в чеке", "ООО \"ПРОБНЫЕ РЕШЕНИЯ\"" in all)
             assertTrue("вид чека", all.any { it.endsWith(", выдача, оплачено раньше") })
