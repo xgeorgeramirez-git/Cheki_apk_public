@@ -33,6 +33,7 @@ class WholePathTest {
     @Before fun start() {
         Site.base = site.base
         shell("pm grant ${app.packageName} android.permission.POST_NOTIFICATIONS")
+        DailyJob.anyTime = true
     }
     @After fun stop() { site.stop() }
 
@@ -67,11 +68,11 @@ class WholePathTest {
         shot("4a_wrong_text")
         paste(site.serverCode)
         until("сервер молчит") { ui { Engine.server() == Server.FAILED } }
-        assertTrue("карточка ушла", find("server") == null)
+        assertFalse("карточка ушла", ui { find0("server")!!.isShown })
         site.serverOn = true
         ui { Engine.connect(site.serverCode.dropLast(1) + "0") }
         until("код не подошёл") { ui { Engine.server() == Server.DENIED } }
-        until("карточка вернулась") { find("server") != null }
+        until("карточка вернулась") { ui { find0("server")!!.isShown } }
         assertEquals("по чужому коду ничего не ушло", 0, site.accepted.size)
         shot("4b_denied")
         paste(site.serverCode)
@@ -89,14 +90,77 @@ class WholePathTest {
         click("list1")
         until("список") { top() is ReceiptsActivity && find("receipts") != null }
         shot("6_receipts")
+        assertEquals("ok null", site.told[1])
         top()!!.let { list -> ui { list.finish() } }
         until("назад") { top() is MainActivity }
+
+        // Имя аккаунта: на экране, на сервере, после перезапуска.
+        click("name1")
+        until("лист с именем") { dialog("rename") != null }
+        shot("6a_rename")
+        ui { (dialog("rename") as android.widget.EditText).setText("  Мой   телефон ") }
+        ui { dialog("keep")!!.performClick() }
+        until("имя дошло до сервера") { site.told[1] == "null Мой телефон" }
+        assertEquals("Мой телефон", ui { Engine.name(1) })
+
+        // Пробили два чека: видно, как они идут, и карточка их выделяет.
+        site.extra = 2; site.delayMs = 700
+        click("collect")
+        until("забираю") { ui { Engine.work.stage == Stage.FETCH } }
+        shot("6b_fetch", 300)
+        until("новые дошли") { ui { !Engine.isBusy() } }
+        site.delayMs = 0
+        assertEquals("новые помечены", 2 to End.NEW, ui { Engine.state(1).news.size to Engine.work.end })
+        assertEquals("новые на сервере", 16, site.accepted.toSet().size)
+        shot("6c_new")
+        // Сервер восстановили из вчерашней копии: приложение дошлёт пропавшее само.
+        val lost = site.accepted.takeLast(5)
+        ui { synchronized(site) { site.accepted -= lost.toSet() } }
+        click("collect")
+        until("пропавшие вернулись") { ui { !Engine.isBusy() } && site.accepted.containsAll(lost) }
+        assertEquals("без повторов", 16 to 16, site.accepted.size to site.accepted.toSet().size)
+        assertEquals("непосмотренные остались", 2, ui { Engine.state(1).news.size })
+        click("list1")
+        until("список с новыми") { top() is ReceiptsActivity && find("receipts") != null }
+        shot("6d_new_list")
+        top()!!.let { list -> ui { list.finish() } }
+        until("посмотрели — больше не новые") { top() is MainActivity && ui { Engine.state(1).news.isEmpty() } }
+
+        // Работа в фоне: настройки, расписание, будильник, перезагрузка.
+        assertTrue("без разрешения приложение предупреждает", ui { find0("night")!!.isShown })
+        shot("6e_night")
+        click("settings")
+        until("настройки") { top() is SettingsActivity && find("battery") != null }
+        shot("6f_settings")
+        shell("cmd deviceidle whitelist +${app.packageName}")
+        until("телефон разрешил") { Background.allowed(app) }
+        ui { (top() as SettingsActivity).recreate() }
+        until("разрешение видно") { top() is SettingsActivity && find("battery") == null && find("probe") != null }
+        val was = ui { Engine.lastAuto() }
+        click("probe")
+        assertTrue("будильник поставлен", app.packageName in shell("dumpsys alarm"))
+        app.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        until("телефон сам разбудил приложение") { Notify.PROBE_ID in notes() }
+        assertTrue("отметка о работе в фоне", ui { Engine.lastAuto() } != was)
+        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        until("вернулись") { top() != null }
+        click0("settings"); until("настройки снова") { top() is SettingsActivity }
+        shot("6g_settings_ok")
+        ui { top()!!.finish() }
+        until("назад на главный") { top() is MainActivity }
+        assertFalse("предупреждение ушло", ui { find0("night")!!.isShown })
+        DailyJob.anyTime = false
+        val marked = ui { Engine.lastAuto() }
+        shell("cmd jobscheduler run -f ${app.packageName} ${DailyJob.ID}"); Thread.sleep(4000)
+        assertEquals("сегодня уже проверяли — лишнего запроса нет", marked, ui { Engine.lastAuto() })
+        DailyJob.anyTime = true
 
         site.kill(1)
         assertTrue("ежедневный сбор назначен", shell("cmd jobscheduler run -f ${app.packageName} ${DailyJob.ID}").contains("Running job"))
         until("сбор по расписанию") { "сбор по расписанию" in Journal.text() }
         until("второй вход слетел") { ui { Engine.state(2).login == Login.LOST && !Engine.isBusy() } }
-        assertEquals("лишнего на сервер не ушло", 14, site.accepted.size)
+        assertEquals("лишнего на сервер не ушло", 16, site.accepted.size)
+        assertEquals("сайт знает про слетевший вход", "lost null", site.told[2])
         assertEquals("первый не задет", Login.OK, ui { Engine.state(1).login })
         assertEquals("чеки остались", 3, Engine.book(2).count())
         until("уведомление о входе") { 2 in notes() }
@@ -110,7 +174,7 @@ class WholePathTest {
         click("collect")
         until("сайт отвечает заглушкой") { ui { Engine.state(1).trouble == Trouble.REFUSED && !Engine.isBusy() } }
         assertEquals("заглушка — это не слетевший вход", Login.OK, ui { Engine.state(1).login })
-        assertTrue("можно войти заново", find("login1") != null)
+        assertTrue("можно войти заново", ui { find0("login1")!!.isShown })
         site.broken = false
 
         site.stop()
@@ -139,6 +203,10 @@ class WholePathTest {
 
     private fun top(): Activity? = ui { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
 
+    private fun dialog(tag: String): View? = android.view.inspector.WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull { it.findViewWithTag<View>(tag) }
+    /** Экран мог остаться на настройках: тогда нажимать нечего. */
+    private fun click0(tag: String) { Thread.sleep(800); if (top() is MainActivity) click(tag) }
+
     private fun click(tag: String) {
         until("кнопка $tag") { find(tag) != null }
         ui { find0(tag)!!.performClick() }
@@ -162,9 +230,10 @@ class WholePathTest {
     }
 
     /** Снимок уходит в журнал сборки частями: файлы сборки из рабочей среды не скачать. */
-    private fun shot(name: String) {
-        ins.waitForIdleSync()
-        Thread.sleep(3000)
+    private fun shot(name: String, pause: Long = 3000) {
+        // Пока по экрану что-то летит, покоя не дождаться.
+        if (pause > 1000 && !ui { Engine.isBusy() }) ins.waitForIdleSync()
+        Thread.sleep(pause)
         val b = ins.uiAutomation.takeScreenshot()
         val small = Bitmap.createScaledBitmap(b.copy(Bitmap.Config.ARGB_8888, false), 540, b.height * 540 / b.width, true)
         val o = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 82, it) }

@@ -35,6 +35,9 @@ class ReceiptBook(private val dir: File) {
     /** Имена файлов чеков, которых ещё нет на сервере. */
     fun unsent(): List<String> = names().filter { !mark(it).exists() }
     fun markSent(name: String) { mark(name).createNewFile() }
+    fun sent(): List<String> = names().filter { mark(it).exists() }
+    /** Сервер потерял этот чек: пусть уйдёт ещё раз. */
+    fun unmark(name: String) { mark(name).delete() }
     /** Тот же вид, что у прежней выгрузки из браузера: {count, receipts:[{receipt, fiscal}]}. */
     fun export(out: java.io.Writer): Int {
         val n = names()
@@ -62,6 +65,7 @@ data class ReceiptView(
     val isRefund: Boolean,
     /** null — ФНС не отдала состав чека. */
     val items: List<Item>?,
+    val key: String = "",
 ) {
     companion object {
         fun of(o: JSONObject): ReceiptView {
@@ -77,6 +81,7 @@ data class ReceiptView(
                     val i = items!!.getJSONObject(it)
                     Item(i.text("name") ?: "Без названия", i.optDouble("quantity", 1.0), i.optDouble("sum", 0.0))
                 },
+                key = r.optString("key"),
             )
         }
 

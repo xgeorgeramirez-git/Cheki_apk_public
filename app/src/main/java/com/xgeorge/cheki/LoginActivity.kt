@@ -73,7 +73,7 @@ class LoginActivity : Activity() {
                 contentDescription = "Закрыть вход"
                 setOnClickListener { finish() }
             }, dp(48), dp(48))
-            addView(text("Вход в аккаунт $account", 21f, 600))
+            addView(text("Вход: ${Engine.name(account)}", 21f, 600))
         }
         web = WebView(this)
         web.settings.apply {
@@ -94,7 +94,7 @@ class LoginActivity : Activity() {
                 text("Сайт ФНС не открылся", 20f, 600).apply { gravity = Gravity.CENTER },
                 text("Если включён VPN, выключите его и попробуйте ещё раз.", 16f, 400, Ui.SOFT).apply { gravity = Gravity.CENTER },
             )
-            addView(button("Открыть ещё раз", 18f, 52, 16, Ui.GREEN).apply {
+            addView(button("Открыть ещё раз", 18f, 52, 16, Ui.BLUE).apply {
                 setPadding(dp(24), 0, dp(24), 0)
                 setOnClickListener { trouble.visibility = View.GONE; web.loadUrl(Site.base + "/") }
             })

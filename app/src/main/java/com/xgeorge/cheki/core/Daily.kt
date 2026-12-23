@@ -1,0 +1,44 @@
+package com.xgeorge.cheki.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Раз в сутки: пора ли проверять и когда разбудить телефон в следующий раз. Время — в миллисекундах. */
+object Daily {
+    const val HOUR = 3_600_000L
+    /** Чуть меньше суток, чтобы время проверки не уползало на следующий день. */
+    private const val ENOUGH = 20 * HOUR
+
+    /** [last] — последние удачные проверки аккаунтов, в которые выполнен вход; null — ещё не было ни одной. */
+    fun due(now: Long, last: List<Long?>) = last.any { it == null || it > now || now - it >= ENOUGH }
+
+    /** Сутки после самой давней проверки. Срок уже прошёл, а проверка не удалась — ещё раз через три часа. */
+    fun next(now: Long, last: List<Long?>): Long? = when {
+        last.isEmpty() -> null
+        due(now, last) -> now + 3 * HOUR
+        else -> last.minOf { it!! } + 24 * HOUR
+    }
+}
+
+data class NewReceipt(val key: String, val shop: String, val sum: Double)
+
+/** Чеки, которые появились, но владелец их ещё не видел. Живут, пока он не откроет список. */
+class NewList(private val file: File) {
+    fun all(): List<NewReceipt> = runCatching {
+        val a = JSONArray(file.readText())
+        (0 until a.length()).map { a.getJSONObject(it) }.map { NewReceipt(it.getString("k"), it.getString("n"), it.getDouble("s")) }
+    }.getOrDefault(emptyList())
+
+    fun add(r: ReceiptView) = write(all().filter { it.key != r.key } + NewReceipt(r.key, r.shop, if (r.isRefund) -r.total else r.total))
+    fun clear() { file.delete() }
+
+    private fun write(l: List<NewReceipt>) {
+        val tmp = File(file.path + ".tmp")
+        tmp.parentFile?.mkdirs()
+        tmp.writeText(JSONArray(l.takeLast(KEEP).map { JSONObject().put("k", it.key).put("n", it.shop).put("s", it.sum) }).toString())
+        tmp.renameTo(file)
+    }
+
+    private companion object { const val KEEP = 200 }
+}

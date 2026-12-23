@@ -1,5 +1,6 @@
 package com.xgeorge.cheki
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,21 +11,26 @@ import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.os.PersistableBundle
 import android.os.PowerManager
 
 /** Уведомления: «вход слетел» и тихая строка, пока идёт сбор. */
 object Notify {
     private const val LOGIN = "login"
     private const val WORK = "work"
+    private const val PROBE = "probe"
     const val WORK_ID = 100
+    const val PROBE_ID = 101
 
     fun channels(c: Context) = manager(c).createNotificationChannels(listOf(
         NotificationChannel(LOGIN, "Слетел вход", NotificationManager.IMPORTANCE_HIGH),
+        NotificationChannel(PROBE, "Проверка работы в фоне", NotificationManager.IMPORTANCE_DEFAULT),
         NotificationChannel(WORK, "Идёт сбор чеков", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
     ))
 
@@ -34,17 +40,22 @@ object Notify {
             .addNextIntent(Intent(c, LoginActivity::class.java).putExtra("account", a))
             .getPendingIntent(a, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val other = Engine.ACCOUNTS.first { it != a }
-        manager(c).notify(a, base(c, LOGIN).setContentTitle("Аккаунт $a: вход слетел")
-            .setContentText("Нажмите, чтобы войти заново. Аккаунт $other это не затронуло.")
+        manager(c).notify(a, base(c, LOGIN).setContentTitle("${Engine.name(a)}: вход слетел")
+            .setContentText("Нажмите, чтобы войти заново. «${Engine.name(other)}» это не затронуло.")
             .setContentIntent(open).setAutoCancel(true).build())
     }
 
     fun loginBack(c: Context, a: Int) = manager(c).cancel(a)
 
+    /** Ответ на «Проверить» в настройках: приложение закрыто, а телефон всё равно дал ему поработать. */
+    fun probe(c: Context) = manager(c).notify(PROBE_ID, base(c, PROBE).setContentTitle("Работа в фоне включена")
+        .setContentText("Приложение само проверило чеки. Так будет каждый день.")
+        .setContentIntent(PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).build())
+
     fun work(c: Context): Notification {
         val s = Engine.ACCOUNTS.map(Engine::state).firstOrNull { it.busy && it.month != null }
         val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return base(c, WORK).setContentTitle("Собираю чеки")
+        return base(c, WORK).setContentTitle(if (Engine.work.stage == Stage.SEND) "Отправляю чеки на сайт" else "Собираю чеки")
             .setContentText(s?.let { "${it.month}: ${it.done} из ${it.total}" } ?: "Проверяю, есть ли новые")
             .setProgress(s?.total ?: 0, s?.done ?: 0, (s?.total ?: 0) == 0)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
@@ -53,7 +64,7 @@ object Notify {
 
     fun manager(c: Context): NotificationManager = c.getSystemService(NotificationManager::class.java)
     private fun base(c: Context, channel: String) =
-        Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_note).setColor(Ui.GREEN)
+        Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_note).setColor(Ui.CORAL)
 }
 
 /** Держит приложение живым, пока идёт сбор, начатый с экрана: первый раз это десятки минут. */
@@ -99,14 +110,22 @@ class CollectService : Service() {
     }
 }
 
-/** Раз в день, само. Нет сети — система подождёт её и повторит позже. */
+/**
+ * Раз в сутки, само. Телефоны любят глушить фоновую работу, поэтому поводов проверить три:
+ * расписание каждые 6 часов, будильник через сутки после прошлой проверки и включение телефона.
+ * Сегодня уже проверяли — повод пропускается, к ФНС лишних запросов нет.
+ */
 class DailyJob : JobService() {
     private var params: JobParameters? = null
     private val follow = { if (!Engine.isBusy()) finish() }
 
     override fun onStartJob(p: JobParameters): Boolean {
-        Journal.add("сбор по расписанию")
-        if (Engine.isBusy() || !Engine.enqueue()) return false
+        plan(this)
+        val probe = p.extras.getBoolean(PROBE)
+        if (!probe && !anyTime && !Engine.due()) { wake(this); return false }
+        Journal.add(if (probe) "проверка работы в фоне" else "сбор по расписанию")
+        Engine.wentAuto()
+        if (Engine.isBusy() || !Engine.enqueue()) { if (probe) Notify.probe(this); return false }
         params = p
         Engine.listen(follow)
         return true
@@ -116,9 +135,9 @@ class DailyJob : JobService() {
         Engine.forget(follow)
         val p = params ?: return
         params = null
-        val again = Engine.ACCOUNTS.map(Engine::state).any { it.login == Login.OK && it.trouble == Trouble.NO_CONNECTION } ||
-            Engine.server() == Server.FAILED
-        jobFinished(p, again)
+        if (p.extras.getBoolean(PROBE)) Notify.probe(this)
+        // Не вышло — разбудит будильник через три часа или расписание, у срочной работы повтора нет.
+        jobFinished(p, false)
     }
 
     /** Система просит закончить: собранное сохранено, остальное — в следующий раз. */
@@ -126,21 +145,57 @@ class DailyJob : JobService() {
         Engine.forget(follow)
         params = null
         Engine.stop()
-        return true
+        Journal.add("телефон прервал работу в фоне")
+        return false
     }
 
     companion object {
         const val ID = 1
+        private const val NOW = 2
+        private const val PROBE = "probe"
         private const val HOUR = 60 * 60 * 1000L
+        /** Только для проверок: не смотреть, проверяли ли уже сегодня. */
+        @Volatile var anyTime = false
+
+        private fun jobs(c: Context) = c.getSystemService(JobScheduler::class.java)
+        private fun job(c: Context, id: Int) = JobInfo.Builder(id, ComponentName(c, DailyJob::class.java)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
 
         fun plan(c: Context) {
-            val s = c.getSystemService(JobScheduler::class.java)
-            if (s.getPendingJob(ID) != null || Engine.ACCOUNTS.all { Engine.state(it).login == Login.NONE }) return
-            s.schedule(JobInfo.Builder(ID, ComponentName(c, DailyJob::class.java))
-                .setPeriodic(24 * HOUR, 8 * HOUR)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setBackoffCriteria(HOUR / 2, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
-                .setPersisted(true).build())
+            if (Engine.ACCOUNTS.all { Engine.state(it).login == Login.NONE }) return
+            // До 0.3.0 расписание было раз в сутки: оно меняется на частое.
+            if (jobs(c).getPendingJob(ID)?.intervalMillis == 6 * HOUR) return
+            jobs(c).schedule(job(c, ID).setPeriodic(6 * HOUR).setPersisted(true).build())
         }
+
+        /** Будильник на следующую проверку. */
+        fun wake(c: Context) {
+            val at = Engine.nextWake() ?: return
+            c.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, WakeUp.intent(c, false))
+        }
+
+        /** Проверка из настроек: через минуту, как будто наступило время. */
+        fun probe(c: Context) = c.getSystemService(AlarmManager::class.java)
+            .setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 60_000, WakeUp.intent(c, true))
+
+        fun now(c: Context, probe: Boolean) {
+            jobs(c).schedule(job(c, NOW).setExpedited(true).setExtras(PersistableBundle().apply { putBoolean(PROBE, probe) }).build())
+        }
+    }
+}
+
+/** Будильник, включение телефона и обновление приложения. */
+class WakeUp : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        DailyJob.plan(c)
+        val probe = i.action == PROBE
+        if (probe || Engine.due()) DailyJob.now(c, probe)
+        if (!probe) DailyJob.wake(c)
+    }
+
+    companion object {
+        private const val DAILY = "com.xgeorge.cheki.DAILY"
+        private const val PROBE = "com.xgeorge.cheki.PROBE"
+        fun intent(c: Context, probe: Boolean): PendingIntent = PendingIntent.getBroadcast(
+            c, 0, Intent(c, WakeUp::class.java).setAction(if (probe) PROBE else DAILY), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 }

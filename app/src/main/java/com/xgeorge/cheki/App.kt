@@ -19,6 +19,7 @@ class App : Application() {
         Notify.channels(this)
         Engine.start(this)
         DailyJob.plan(this)
+        DailyJob.wake(this)
     }
 }
 

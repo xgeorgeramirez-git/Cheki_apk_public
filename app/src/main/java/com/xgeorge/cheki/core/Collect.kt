@@ -1,5 +1,6 @@
 package com.xgeorge.cheki.core
 
+import org.json.JSONObject
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -14,9 +15,12 @@ object Months {
     /** Чеки доходят до ФНС с опозданием, поэтому последние недели проверяются каждый раз. */
     private const val RECHECK_DAYS = 35L
 
-    /** Что проверить сейчас: от нового месяца к старому. Старые, уже собранные целиком, пропускаются. */
-    fun todo(today: LocalDate, done: Set<String>): List<YearMonth> {
-        val fresh = today.minusDays(RECHECK_DAYS)
+    /**
+     * Что проверить сейчас: от нового месяца к старому. Старые, уже собранные целиком, пропускаются.
+     * Окно считается от последней удачной проверки [last]: приложение могло молчать дольше месяца.
+     */
+    fun todo(today: LocalDate, done: Set<String>, last: LocalDate? = null): List<YearMonth> {
+        val fresh = minOf(today, last ?: today).minusDays(RECHECK_DAYS)
         return generateSequence(YearMonth.from(today)) { it.minusMonths(1) }.takeWhile { it >= FIRST }
             .filter { it.toString() !in done || it.atEndOfMonth() >= fresh }.toList()
     }
@@ -38,6 +42,7 @@ fun collect(
     from: String,
     to: String,
     stop: () -> Boolean = { false },
+    found: (ReceiptView) -> Unit = {},
     progress: (done: Int, total: Int) -> Unit = { _, _ -> },
 ): Collected {
     fun check() { if (stop()) throw Stopped() }
@@ -59,8 +64,9 @@ fun collect(
             if (++inRow % 3 == 0) client.list(from, to)
             null
         }
-        if (!book.has(key)) added++
+        val new = !book.has(key)
         book.put(r, fiscal)
+        if (new) { added++; found(ReceiptView.of(JSONObject().put("receipt", r).put("fiscal", fiscal ?: JSONObject.NULL))) }
         if (fiscal == null) empty++
         progress(i + 1, todo.size)
     }

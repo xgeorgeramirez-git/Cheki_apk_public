@@ -1,11 +1,20 @@
 <resources>
-    <color name="ground">#E6ECE9</color>
-    <color name="green">#0B6B4B</color>
+    <color name="ground">#F3F0E8</color>
+    <color name="coral">#BE3F2F</color>
+    <color name="blue">#0E71A7</color>
     <style name="App" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/ground</item>
-        <item name="android:colorAccent">@color/green</item>
+        <item name="android:colorAccent">@color/blue</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <!-- Лист, который выезжает снизу. -->
+    <style name="Sheet" parent="android:Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowMinWidthMajor">100%</item>
+        <item name="android:windowMinWidthMinor">100%</item>
+        <item name="android:colorAccent">@color/blue</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
     </style>
 </resources>

@@ -1,48 +1,131 @@
 package com.xgeorge.cheki
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.transition.AutoTransition
+import android.transition.TransitionManager
+import android.transition.TransitionSet
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
 import android.widget.ScrollView
-import com.xgeorge.cheki.Ui.addAll
-import com.xgeorge.cheki.Ui.box
+import android.widget.TextView
 import com.xgeorge.cheki.Ui.button
+import com.xgeorge.cheki.Ui.card
+import com.xgeorge.cheki.Ui.chip
 import com.xgeorge.cheki.Ui.column
+import com.xgeorge.cheki.Ui.display
 import com.xgeorge.cheki.Ui.dp
-import com.xgeorge.cheki.Ui.link
 import com.xgeorge.cheki.Ui.row
 import com.xgeorge.cheki.Ui.text
+import com.xgeorge.cheki.Ui.tile
 import com.xgeorge.cheki.Ui.wide
 import com.xgeorge.cheki.core.Fmt
-import java.time.LocalDate
 
 class MainActivity : Activity() {
     private lateinit var content: LinearLayout
-    private lateinit var actions: LinearLayout
+    private lateinit var road: Road
+    private lateinit var big: TextView
+    private lateinit var sub: TextView
+    private lateinit var go: GoButton
+    private lateinit var under: TextView
+    private lateinit var server: LinearLayout
+    private lateinit var serverTitle: TextView
+    private lateinit var serverText: TextView
+    private lateinit var site: View
+    private lateinit var night: View
+    private lateinit var cards: Map<Int, AccountCard>
+    private val main = Handler(Looper.getMainLooper())
     private val redraw = { draw() }
     /** В буфере оказался не код сервера. */
     private var wrongCode = false
+    private var was = Work()
+    /** Что из этого экрана сейчас видно: поменялось — карточки раздвигаются плавно. */
+    private var layout: List<Any> = emptyList()
+    /** «Готово» на кнопке держится несколько секунд. */
+    private var done = false
+    private val calmDown = Runnable { done = false; draw() }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         Ui.edgeToEdge(this)
-        content = column()
-        actions = column()
+        was = Engine.work
+        content = column(14).apply { setPadding(dp(16), dp(12), dp(16), dp(24)) }
         val root = column().apply {
-            setBackgroundColor(Ui.GROUND)
-            setPadding(dp(20), dp(20), dp(20), dp(8))
-            addView(ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(content) }, wide(0, 1f))
-            addView(actions, wide())
+            background = GridDrawable(resources.displayMetrics.density)
+            addView(ScrollView(context).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; clipToPadding = false; addView(content) }, wide(0, 1f))
         }
+        content.clipToPadding = false
+        site = chip("Открыть сайт").apply { tag = "site"; setOnClickListener { openSite() } }
+        content.addView(row().apply {
+            minimumHeight = dp(52)
+            addView(display("Чеки", 27f).apply { setPadding(dp(4), 0, 0, 0); isAccessibilityHeading = true }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(site, LinearLayout.LayoutParams(WRAP_CONTENT, dp(44)).apply { marginEnd = dp(8) })
+            addView(ImageButton(context).apply {
+                tag = "settings"
+                setImageResource(R.drawable.ic_settings)
+                background = card(Ui.WHITE, Ui.LINE, 14)
+                contentDescription = "Настройки"
+                setOnClickListener { startActivity(Intent(context, SettingsActivity::class.java)) }
+            }, dp(44), dp(44))
+        }, wide())
+
+        road = Road(this)
+        big = display("", 21f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        sub = text("", 14.5f, 400, Ui.FAINT)
+        go = GoButton(this).apply { tag = "collect"; setOnClickListener { press() } }
+        under = text("", 14f, 400, Ui.FAINT).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) }
+        content.addView(tile().apply {
+            addView(road, wide())
+            addView(big, wide().apply { topMargin = dp(12); marginStart = dp(4); marginEnd = dp(4) })
+            addView(sub, wide().apply { topMargin = dp(3); bottomMargin = dp(14); marginStart = dp(4); marginEnd = dp(4) })
+            addView(go, wide())
+            addView(under, wide())
+        }, wide())
+
+        serverTitle = text("", 18f, 600).apply { isAccessibilityHeading = true }
+        serverText = text("", 15.5f, 400, Ui.SOFT)
+        server = tile().apply {
+            addView(serverTitle)
+            addView(serverText, wide().apply { topMargin = dp(4) })
+            addView(button("Вставить код", 17f, 52, 16, Ui.BLUE).apply { tag = "server"; setOnClickListener { pasteCode() } }, wide().apply { topMargin = dp(12) })
+        }
+        content.addView(server, wide())
+
+        night = tile(Ui.NOTE, Ui.NOTE_LINE).apply {
+            tag = "night"
+            addView(text("Телефон может не дать работать ночью", 17f, 600, Ui.NOTE_INK))
+            addView(text("Чтобы чеки отправлялись раз в сутки сами, разрешите приложению работу в фоне.", 15f, 400, Ui.NOTE_INK), wide().apply { topMargin = dp(4) })
+            addView(button("Разрешить", 17f, 50, 14, Ui.BLUE).apply { setOnClickListener { startActivity(Intent(context, SettingsActivity::class.java)) } }, wide().apply { topMargin = dp(12) })
+        }
+        content.addView(night, wide())
+
+        cards = Engine.ACCOUNTS.associateWith { a -> AccountCard(this, a).also { content.addView(it, wide()) } }
         Ui.fit(root)
         setContentView(root)
+        if (state == null) enter()
+    }
+
+    /** Карточки поднимаются по очереди, один раз при открытии. */
+    private fun enter() {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+        for (i in 0 until content.childCount) content.getChildAt(i).apply {
+            alpha = 0f; translationY = dp(26).toFloat()
+            animate().alpha(1f).translationY(0f).setStartDelay(40L + i * 55).setDuration(480).setInterpolator(DecelerateInterpolator(2.2f)).start()
+        }
     }
 
     override fun onStart() {
@@ -52,6 +135,8 @@ class MainActivity : Activity() {
         Engine.collectIfOld()
         draw()
     }
+    override fun onStop() { Engine.forget(redraw); super.onStop() }
+    override fun onDestroy() { main.removeCallbacks(calmDown); super.onDestroy() }
 
     /** Один раз, после первого входа: без разрешения не придёт «вход слетел». */
     private fun askNotifications() {
@@ -61,130 +146,109 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
-    override fun onStop() { Engine.forget(redraw); super.onStop() }
+
+    private fun press() {
+        if (Engine.isBusy()) return
+        main.removeCallbacks(calmDown); done = false
+        go.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        Engine.collect()
+    }
 
     private fun draw() {
         val states = Engine.ACCOUNTS.associateWith(Engine::state)
-        val busy = Engine.isBusy()
-
-        content.removeAllViews()
-        content.addView(text("Чеки", 32f, 700).apply { setPadding(dp(4), 0, 0, dp(20)); isAccessibilityHeading = true })
-        val troubles = states.values.filter { !it.busy && it.login == Login.OK }.map { it.trouble }
-        when {
-            Trouble.NO_CONNECTION in troubles -> note("Нет связи с сайтом ФНС", "Если включён VPN, выключите его. Собранные чеки сохранены, приложение попробует ещё раз само.")
-            Trouble.REFUSED in troubles -> note("Сайт ФНС ответил ошибкой", "Собранные чеки сохранены. Нажмите «Журнал» внизу и пришлите его в чат.")
-            Engine.server() == Server.FAILED && !busy -> note("Ваш сервер не ответил", "Чеки сохранены в телефоне и уйдут в следующий раз.")
-        }
-        if (states.values.any { it.login == Login.OK } && Engine.server() in listOf(Server.NEW, Server.DENIED)) serverCard()
-        val sheet = column(24).apply {
-            background = PaperDrawable(resources.displayMetrics.density)
-            setPadding(dp(20), dp(24), dp(20), dp(26))
-        }
-        states.forEach { (a, s) ->
-            if (a > 1) sheet.addView(DashView(this), wide())
-            sheet.addView(account(a, s), wide())
-        }
-        content.addView(sheet, wide())
-
-        actions.removeAllViews()
-        actions.setPadding(0, dp(12), 0, 0)
+        val w = Engine.work
         val any = states.values.any { it.login == Login.OK }
+        val fresh = states.values.sumOf { it.news.size }
+        val code = Engine.server()
+        val askCode = any && code in listOf(Server.NEW, Server.DENIED)
+        val askNight = any && !Engine.isBusy() && !Background.allowed(this)
+
+        val now = listOf(askCode, askNight, any, states.values.map { listOf(it.news.size.coerceAtMost(7), it.login, it.count > 0, it.trouble == Trouble.REFUSED && !it.busy) })
+        if (layout.isNotEmpty() && layout != now && ValueAnimator.areAnimatorsEnabled()) TransitionManager.beginDelayedTransition(content, AutoTransition().setDuration(240).setOrdering(TransitionSet.ORDERING_TOGETHER))
+        layout = now
+
+        // Каждый забранный или отправленный чек пролетает по дороге.
+        if (w.stage == Stage.FETCH && w.done > (if (was.stage == Stage.FETCH && was.total == w.total) was.done else 0)) road.fly(0)
+        if (w.stage == Stage.SEND && w.done > was.done) repeat(minOf(4, w.done - was.done)) { road.fly(1) }
+        if (w.end != null && w.number != was.number) {
+            done = w.end == End.NEW || w.end == End.NONE
+            main.removeCallbacks(calmDown); main.postDelayed(calmDown, 3500)
+            go.performHapticFeedback(if (done) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
+        }
+        was = w
+        road.stage = if (Engine.isBusy() && w.stage == Stage.IDLE) Stage.ASK else w.stage
+        head(w, states.values.toList(), any, fresh)
+
+        site.visibility = if (code == Server.NEW) View.GONE else View.VISIBLE
+        server.visibility = if (askCode) View.VISIBLE else View.GONE
+        serverTitle.text = if (code == Server.DENIED) "Серверу не подошёл код" else "Подключите сервер"
+        serverText.text = if (wrongCode) "Сейчас скопировано что-то другое. Скопируйте код сервера целиком и нажмите ещё раз."
+            else "Скопируйте код сервера и нажмите кнопку. Это нужно один раз."
+        serverText.setTextColor(if (wrongCode) Ui.RED else Ui.SOFT)
+        night.visibility = if (askNight) View.VISIBLE else View.GONE
+        cards.forEach { (a, c) -> c.show(states.getValue(a)) }
+    }
+
+    /** Заголовок, пояснение и кнопка всегда говорят об одном. */
+    private fun head(w: Work, s: List<AccountState>, any: Boolean, fresh: Int) {
+        val all = s.sumOf { it.count }
+        val waiting = s.sumOf { it.count - it.sent }
+        val first = Engine.isFirstTime()
+        val word = { n: Int -> Fmt.count(n, "новый чек", "новых чека", "новых чеков") }
+        go.visibility = if (any) View.VISIBLE else View.GONE
+        under.visibility = go.visibility
+        fun say(t: String, d: String, color: Int = Ui.INK) {
+            if (big.text.toString() != t) {
+                big.text = t
+                if (ValueAnimator.areAnimatorsEnabled()) { big.alpha = 0f; big.translationY = dp(9).toFloat(); big.animate().alpha(1f).translationY(0f).setDuration(320).setInterpolator(DecelerateInterpolator(2f)).start() }
+            }
+            big.setTextColor(color)
+            sub.text = d
+        }
+        under.text = when {
+            Engine.isBusy() && first -> "Первый раз это надолго, до часа. Приложение можно закрыть"
+            Engine.isBusy() -> "Приложение можно закрыть"
+            w.end == End.OFFLINE -> "Если включён VPN, выключите его"
+            else -> "Раз в сутки чеки отправляются сами"
+        }
+        when (road.stage) {
+            Stage.ASK -> { say("Спрашиваю ФНС", if (w.found > 0) "Найдено новых: ${w.found}" else "Есть ли новые чеки"); go.show(GoButton.Look.FETCH, "Проверяю ФНС", w.part); return }
+            Stage.FETCH -> { say("Забираю чеки", "Найдено новых: ${w.found}"); go.show(GoButton.Look.FETCH, "Забираю ${w.done} из ${w.total}", w.part); return }
+            Stage.SEND -> { say("Отправляю на сайт", if (w.total > 0) "Осталось немного" else "Сверяюсь, всё ли на месте"); go.show(GoButton.Look.SEND, if (w.total > 0) "Отправляю ${w.done} из ${w.total}" else "Сверяюсь с сайтом", if (w.total > 0) w.part else .5f); return }
+            Stage.IDLE -> Unit
+        }
+        val home = if (Engine.server() == Server.NEW) "Пока ждут в телефоне" else if (waiting > 0) "На сайт уйдут при следующей проверке" else "Уже на сайте"
+        val bad = when {
+            s.any { it.login == Login.LOST } -> "Нужен вход" to "Чеки не пропадут, они лежат в ФНС"
+            s.any { it.login == Login.OK && it.trouble == Trouble.NO_CONNECTION } -> "Нет связи с ФНС" to "Чеки не пропадут, проверка повторится сама"
+            s.any { it.login == Login.OK && it.trouble == Trouble.REFUSED } -> "ФНС ответила ошибкой" to "Чеки не пропадут, проверка повторится сама"
+            Engine.server() == Server.FAILED -> "Сайт не ответил" to "Чеки сохранены в телефоне и уйдут позже"
+            else -> null
+        }
         when {
-            busy -> actions.addView(text("Собираю…", 23f, 600, Ui.GREEN).apply {
-                gravity = Gravity.CENTER
-                background = box(0, 24, Ui.GREEN)
-            }, wide(dp(84)))
-            any -> actions.addView(button("Отправить чеки", 23f, 84, 24, Ui.GREEN).apply {
-                tag = "collect"
-                setOnClickListener { Engine.collect() }
-            }, wide())
-            else -> actions.addView(text("Войдите в каждый аккаунт один раз.", 18f).apply { setPadding(dp(4), 0, dp(4), dp(8)) }, wide())
+            !any -> say("Войдите в аккаунты", "Это нужно один раз, дальше всё само")
+            bad != null -> say(bad.first, if (fresh > 0) "${word(fresh)}. ${bad.second}" else bad.second)
+            fresh > 0 -> say(word(fresh), home, Ui.GREEN)
+            w.end == End.NEW -> say(word(w.found), home, Ui.GREEN)
+            done -> say("Новых чеков нет", "Всё, что было, уже на сайте")
+            else -> say(if (waiting == 0 && all > 0) "Всё на сайте" else Fmt.count(all, "чек", "чека", "чеков"), if (waiting == 0 && all > 0) Fmt.count(all, "чек", "чека", "чеков") + " всего" else home)
         }
-        if (any) actions.addView(text(when {
-            busy && Engine.isFirstTime() -> "Первый раз это надолго, до часа.\nПриложение можно закрыть."
-            busy -> "Приложение можно закрыть"
-            Engine.server() == Server.NEW -> "Раз в день чеки собираются сами\nи ждут в телефоне"
-            else -> "Раз в день чеки отправляются сами"
-        }, 15f, 400, Ui.SOFT).apply { gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0) }, wide())
-        actions.addView(link("Журнал").apply { setOnClickListener { shareJournal() } }, wide())
-    }
-
-    private fun account(a: Int, s: AccountState): View = column(12).apply {
-        addView(text("Аккаунт $a", 20f, 600).apply { isAccessibilityHeading = true })
-        val (word, color) = when (s.login) {
-            Login.OK -> "Вход в порядке" to Ui.GREEN
-            Login.LOST -> "Вход слетел" to Ui.RED
-            Login.NONE -> "Вход не выполнен" to Ui.SOFT
-        }
-        addView(row().apply {
-            addView(LoginMark(context, s.login), dp(22), dp(22))
-            addView(text(word, 17f, 500, color).apply { setPadding(dp(8), 0, 0, 0) })
-        })
-        // Сайт мог показать новое окно, на которое надо ответить: тогда помогает только повторный вход.
-        if (s.login != Login.OK || (s.trouble == Trouble.REFUSED && !s.busy)) addView(
-            button(if (s.login == Login.NONE) "Войти" else "Войти заново", 18f, 52, 16, if (s.login == Login.LOST) Ui.RED else Ui.GREEN).apply {
-                tag = "login$a"
-                contentDescription = "$text, аккаунт $a"
-                setOnClickListener { startActivity(Intent(context, LoginActivity::class.java).putExtra("account", a)) }
-            }, wide(),
-        )
-        if (s.busy) {
-            if (s.total > 0) {
-                addView(fact("Собираю ${s.month}", "${s.done} из ${s.total}"), wide())
-                addView(BarView(context, s.done.toFloat() / s.total), wide(dp(10)))
-            } else addView(text(if (s.month == null) "Проверяю, есть ли новые чеки" else "Проверяю ${s.month}", 16f, 400, Ui.SOFT))
-        } else if (s.at != null) {
-            addView(fact("Последний сбор", Fmt.moment(s.at, LocalDate.now())), wide())
-            addView(fact("Добавилось чеков", s.added.toString()), wide())
-        }
-        if (s.count > 0) {
-            addView(fact("Всего чеков", s.count.toString()), wide())
-            if (Engine.server() != Server.NEW) addView(fact("На сервере", s.sent.toString()), wide())
-            if (!s.busy) addView(link("Посмотреть чеки").apply {
-                tag = "list$a"
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setPadding(0, 0, 0, 0)
-                setOnClickListener { startActivity(Intent(context, ReceiptsActivity::class.java).putExtra("account", a)) }
-            }, wide())
+        when {
+            bad != null && s.none { it.login == Login.LOST } -> go.show(GoButton.Look.WARN, "Проверить ещё раз")
+            done -> go.show(GoButton.Look.DONE, if (w.end == End.NEW) "Готово" else "Проверено")
+            else -> go.show(GoButton.Look.IDLE, "Забрать чеки")
         }
     }
 
-    private fun fact(name: String, value: String) = row().apply {
-        addView(text(name, 16f, 400, Ui.SOFT), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        addView(text(value, 16f, 500))
+    private fun openSite() {
+        val home = Engine.home() ?: return
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(home))) }
     }
 
     /** Код вставляется один раз: скопировать и нажать кнопку, печатать ничего не надо. */
-    private fun serverCard() = content.addView(column(6).apply {
-        background = box(Ui.WHITE, 20)
-        setPadding(dp(20), dp(18), dp(20), dp(20))
-        addAll(
-            text(if (Engine.server() == Server.DENIED) "Серверу не подошёл код" else "Подключите сервер", 20f, 600).apply { isAccessibilityHeading = true },
-            text(
-                if (wrongCode) "Сейчас скопировано что-то другое. Скопируйте код сервера целиком и нажмите ещё раз."
-                else "Скопируйте код сервера и нажмите кнопку. Это нужно один раз.",
-                16f, 400, if (wrongCode) Ui.RED else Ui.SOFT,
-            ),
-        )
-        addView(button("Вставить код", 18f, 52, 16, Ui.GREEN).apply {
-            tag = "server"
-            setOnClickListener {
-                val clip = getSystemService(ClipboardManager::class.java).primaryClip
-                wrongCode = !Engine.connect(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString())
-                draw()
-            }
-        }, wide().apply { topMargin = dp(10) })
-    }, wide().apply { bottomMargin = dp(16) })
-
-    private fun note(title: String, body: String) = content.addView(column(4).apply {
-        background = box(Ui.NOTE, 20)
-        setPadding(dp(20), dp(16), dp(20), dp(16))
-        addAll(text(title, 18f, 600, Ui.NOTE_INK), text(body, 16f, 400, Ui.NOTE_INK))
-    }, wide().apply { bottomMargin = dp(16) })
-
-    private fun shareJournal() {
-        val v = packageManager.getPackageInfo(packageName, 0).versionName
-        val body = "Чеки $v, Android ${android.os.Build.VERSION.RELEASE}, ${android.webkit.WebView.getCurrentWebViewPackage()?.versionName}\n${Journal.text()}"
-        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, body), "Журнал"))
+    private fun pasteCode() {
+        val clip = getSystemService(ClipboardManager::class.java).primaryClip
+        wrongCode = !Engine.connect(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString())
+        draw()
     }
 }

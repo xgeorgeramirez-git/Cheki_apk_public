@@ -44,6 +44,8 @@ object Fmt {
         if (q == q.toLong().toDouble()) q.toLong().toString()
         else "%.3f".format(java.util.Locale.ROOT, q).trimEnd('0').replace('.', ',')
 
+    fun count(n: Int): String = n.toString().reversed().chunked(3).joinToString("\u00A0").reversed()
+
     fun count(n: Int, one: String, few: String, many: String): String {
         val w = when {
             n % 100 in 11..14 -> many
@@ -51,7 +53,7 @@ object Fmt {
             n % 10 in 2..4 -> few
             else -> many
         }
-        return "$n $w"
+        return "${count(n)} $w"
     }
 }
 

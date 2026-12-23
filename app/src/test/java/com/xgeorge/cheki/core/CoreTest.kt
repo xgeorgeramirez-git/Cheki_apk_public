@@ -183,6 +183,9 @@ class CoreTest {
         assertEquals("недавние проверяются всегда", listOf("2026-12", "2026-11"), Months.todo(d, all.toSet()).map { it.toString() })
         assertEquals("2026-12-01" to "2027-01-01", Months.range(java.time.YearMonth.of(2026, 12)))
         assertEquals(listOf("2027-01", "2026-12"), Months.todo(LocalDate.of(2027, 1, 10), all.toSet()).map { it.toString() })
+        assertEquals("молчало с 10 декабря до марта — декабрь дочитывается", listOf("2027-03", "2027-02", "2027-01", "2026-12", "2026-11"),
+            Months.todo(LocalDate.of(2027, 3, 1), all.toSet(), LocalDate.of(2026, 12, 10)).map { it.toString() })
+        assertEquals("часы телефона спешили", 2, Months.todo(d, all.toSet(), LocalDate.of(2030, 1, 1)).size)
         assertEquals("декабрь 2026", Months.name(java.time.YearMonth.of(2026, 12), LocalDate.of(2027, 1, 3)))
     }
 
@@ -218,8 +221,16 @@ class CoreTest {
     private class FakeServer : Transport {
         val got = mutableListOf<String>()
         var answer: (Int) -> Answer = { Answer(200, """{"ok":true,"accepted":$it}""") }
+        var have = true
+        var told = ""
         override fun post(url: String, headers: Map<String, String>, body: String): Answer {
             assertEquals("секрет", headers["X-Cheki-Key"])
+            if (url.endsWith("/have")) {
+                if (!have) return Answer(404, "404 page not found")
+                val u = JSONObject(body).getJSONArray("uids").let { a -> (0 until a.length()).map(a::getString) }
+                return Answer(200, JSONObject().put("checked", u.size).put("missing", JSONArray(u.filter { it !in got && it.removeSuffix("~") !in got })).toString())
+            }
+            JSONObject(body).let { told = "${it.opt("account")} ${it.opt("state")} ${it.opt("name")}" }
             val r = JSONObject(body).getJSONArray("receipts")
             val a = answer(r.length())
             if (a.code == 200) for (i in 0 until r.length()) r.getJSONObject(i).let { got += it.getString("uid") + if (it.isNull("fiscal")) "~" else "" }
@@ -264,6 +275,59 @@ class CoreTest {
         assertEquals(1, Sender("u", "секрет", s, SentList(file)).send(1, book))
         assertEquals(listOf("ФН:0", "ФН:0~", "ФН:1"), s.got.sorted())
         assertEquals(0, Sender("u", "секрет", s, SentList(file)).send(1, book))
+    }
+
+    @Test fun `сервер восстановили из копии — пропавшие чеки уходят снова, остальные нет`() {
+        val s = FakeServer(); val book = ReceiptBook(dir()); val file = File(dir(), "sent.txt")
+        fun sender() = Sender("https://x/api/receipts", "секрет", s, SentList(file))
+        collect(client(FakeFns(9)), book, "a", "b")
+        assertEquals(9, sender().send(1, book))
+        assertEquals("всё на месте", 0, sender().reconcile(book))
+        val lost = s.got.takeLast(3); s.got -= lost.toSet()
+        s.have = false
+        assertEquals("старый сервер не умеет сверяться", 0 to 9, sender().reconcile(book) to book.sentCount())
+        s.have = true
+        assertEquals(3 to 6, sender().reconcile(book) to book.sentCount())
+        assertEquals("после перезапуска помнит", 3, sender().send(1, book))
+        assertEquals(9 to 9, s.got.toSet().size to s.got.size)
+        assertEquals(0 to 0, sender().reconcile(book) to sender().send(1, book))
+    }
+
+    @Test fun `сверка не верит странным ответам`() {
+        val book = ReceiptBook(dir()); collect(client(FakeFns(2)), book, "a", "b")
+        val list = SentList(File(dir(), "s")); Sender("u/r", "секрет", FakeServer(), list).send(1, book)
+        for (a in listOf("<html>", """{"missing":["ФН:0"]}""", """{"checked":9,"missing":["ФН:0"]}""", """{"checked":2}""")) {
+            val odd = object : Transport { override fun post(url: String, headers: Map<String, String>, body: String) = Answer(200, a) }
+            assertEquals(a, 0 to 2, Sender("u/r", "секрет", odd, list).reconcile(book) to book.sentCount())
+        }
+    }
+
+    @Test fun `сервер узнаёт, чем кончилась проверка и как зовут аккаунт`() {
+        val s = FakeServer(); val list = SentList(File(dir(), "s"))
+        Sender("u", "секрет", s, list).check(2, "lost", "Мамин"); assertEquals("2 lost Мамин", s.told)
+        Sender("u", "секрет", s, list).check(1, null, " "); assertEquals("1 null null", s.told)
+    }
+
+    @Test fun `раз в сутки — пора, рано и когда разбудить`() {
+        val h = Daily.HOUR; val now = 1_000 * h
+        assertFalse("входа нет", Daily.due(now, emptyList())); assertNull(Daily.next(now, emptyList()))
+        assertTrue("ни разу не проверялся", Daily.due(now, listOf(null)))
+        assertFalse("проверяли 19 часов назад", Daily.due(now, listOf(now - 19 * h)))
+        assertTrue("один свежий, другой старый", Daily.due(now, listOf(now - h, now - 21 * h)))
+        assertTrue("время в будущем — часы переводили", Daily.due(now, listOf(now + h)))
+        assertEquals("сутки после самой давней", now + 14 * h, Daily.next(now, listOf(now - 10 * h, now - h)))
+        assertEquals("не удалось — через три часа", now + 3 * h, Daily.next(now, listOf(now - 40 * h)))
+    }
+
+    @Test fun `новые чеки помнятся, пока их не посмотрели`() {
+        val f = File(dir(), "new/1.json"); val book = ReceiptBook(dir()); val seen = mutableListOf<String>()
+        collect(client(FakeFns(3)), book, "a", "b", found = { NewList(f).add(it); seen += it.key })
+        assertEquals(3 to 3, NewList(f).all().size to seen.toSet().size)
+        assertTrue(NewList(f).all().all { it.shop.isNotEmpty() })
+        collect(client(FakeFns(4)), book, "a", "b", found = { NewList(f).add(it) })
+        assertEquals("старые не повторяются", 4, NewList(f).all().size)
+        NewList(f).clear(); assertEquals(0, NewList(f).all().size)
+        f.writeText("испорчен"); assertEquals(0, NewList(f).all().size)
     }
 
     @Test fun `файл открывается и содержит все чеки`() {

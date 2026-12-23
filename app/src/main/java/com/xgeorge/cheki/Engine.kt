@@ -3,9 +3,12 @@ package com.xgeorge.cheki
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.xgeorge.cheki.core.Daily
 import com.xgeorge.cheki.core.FnsClient
 import com.xgeorge.cheki.core.FnsException
 import com.xgeorge.cheki.core.Months
+import com.xgeorge.cheki.core.NewList
+import com.xgeorge.cheki.core.NewReceipt
 import com.xgeorge.cheki.core.Pace
 import com.xgeorge.cheki.core.ReceiptBook
 import com.xgeorge.cheki.core.Sender
@@ -40,12 +43,25 @@ data class AccountState(
     val month: String? = null,
     val done: Int = 0,
     val total: Int = 0,
+    val name: String = "",
+    /** Ждёт, пока проверяется другой аккаунт. */
+    val queued: Boolean = false,
+    /** Появились с тех пор, как владелец открывал список. */
+    val news: List<NewReceipt> = emptyList(),
 )
+
+enum class Stage { IDLE, ASK, FETCH, SEND }
+
+/** Чем кончилось: показывается на кнопке и в заголовке. */
+enum class End { NEW, NONE, LOGIN, OFFLINE, REFUSED, SERVER }
+
+/** Что происходит сейчас. [part] — доля всей работы этой стадии, от 0 до 1. */
+data class Work(val stage: Stage = Stage.IDLE, val done: Int = 0, val total: Int = 0, val part: Float = 0f, val found: Int = 0, val end: End? = null, val number: Int = 0)
 
 /** Собирает и отправляет чеки обоих аккаунтов по очереди, одним потоком: два продления ключа не идут одновременно. */
 object Engine {
     val ACCOUNTS = listOf(1, 2)
-    private const val AUTO_HOURS = 20L
+    private const val NAME = 24
     /** Версия 2: до 0.2.2 чеки терялись на стыке страниц, поэтому все месяцы проверяются ещё раз. */
     private const val MONTHS = "months2_"
 
@@ -59,6 +75,9 @@ object Engine {
     private val states = mutableMapOf<Int, AccountState>()
     private val listeners = mutableSetOf<() -> Unit>()
     @Volatile private var stopping = false
+    /** Меняется только в главном потоке. */
+    var work = Work()
+        private set
 
     fun start(context: Context) {
         app = context.applicationContext
@@ -79,12 +98,38 @@ object Engine {
         val at = prefs.getLong("at$a", 0).takeIf { it > 0 && whole }
             ?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault()) }
         val trouble = Trouble.entries.getOrElse(prefs.getInt("trouble$a", 0)) { Trouble.NONE }
-        return AccountState(login, at, prefs.getInt("added$a", 0), book(a).count(), book(a).sentCount(), trouble)
+        return AccountState(login, at, prefs.getInt("added$a", 0), book(a).count(), book(a).sentCount(), trouble, name = name(a), news = news(a).all())
     }
 
     fun state(account: Int) = states.getValue(account)
     fun server(): Server = if (vault.server() == null) Server.NEW else Server.entries.getOrElse(prefs.getInt("server", 0)) { Server.OK }
-    fun isBusy() = states.values.any { it.busy }
+    fun isBusy() = work.stage != Stage.IDLE || states.values.any { it.busy }
+    /** Адрес сайта с тратами: он там же, где приёмник чеков. */
+    fun home(): String? = vault.server()?.url?.let { Regex("^https?://[^/]+").find(it)?.value }
+    fun name(a: Int): String = prefs.getString("name$a", null) ?: "Аккаунт $a"
+    private fun news(a: Int) = NewList(File(app.filesDir, "new/$a.json"))
+    /** Владелец открыл список: чеки больше не новые. */
+    fun seen(a: Int) { news(a).clear(); states[a] = state(a).copy(news = emptyList()); tell() }
+
+    /** Имя видно и на сайте, поэтому сразу уходит на сервер. Нет связи — уйдёт со следующей проверкой. */
+    fun rename(a: Int, text: String) {
+        val n = text.trim().replace(Regex("\\s+"), " ").take(NAME)
+        prefs.edit().putString("name$a", n.ifEmpty { null }).commit()
+        states[a] = state(a).copy(name = name(a))
+        tell()
+        val code = vault.server() ?: return
+        worker.execute { runCatching { sender(code).check(a, null, name(a)) } }
+    }
+
+    /** Когда каждый аккаунт, в который выполнен вход, последний раз проверялся удачно. */
+    private fun checks(): List<Long?> = ACCOUNTS.filter { vault.load(it) != null && !prefs.getBoolean("lost$it", false) }.map { a -> prefs.getLong("at$a", 0).takeIf { it > 0 } }
+    /** Сайт не принял чеки: это тоже повод попробовать раньше, чем через сутки. */
+    private fun stuck() = server() == Server.FAILED && checks().isNotEmpty()
+    fun due() = stuck() || Daily.due(System.currentTimeMillis(), checks())
+    fun nextWake() = if (stuck()) System.currentTimeMillis() + 3 * Daily.HOUR else Daily.next(System.currentTimeMillis(), checks())
+    /** Последняя проверка, которую телефон начал сам: доказательство, что работа в фоне разрешена. */
+    fun lastAuto(): LocalDateTime? = prefs.getLong("auto", 0).takeIf { it > 0 }?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault()) }
+    fun wentAuto() { prefs.edit().putLong("auto", System.currentTimeMillis()).commit(); main.post { tell() } }
     fun listen(l: () -> Unit) { listeners += l }
     fun forget(l: () -> Unit) { listeners -= l }
     fun book(account: Int) = ReceiptBook(File(app.filesDir, "receipts/$account"))
@@ -100,6 +145,7 @@ object Engine {
         Notify.loginBack(app, account)
         states[account] = state(account).copy(login = Login.OK, trouble = Trouble.NONE)
         DailyJob.plan(app)
+        DailyJob.wake(app)
         collect(listOf(account))
     }
 
@@ -110,16 +156,13 @@ object Engine {
         prefs.edit().putInt("server", Server.OK.ordinal).commit()
         Journal.add("код сервера вставлен")
         if (!isBusy()) stopping = false
-        worker.execute { ACCOUNTS.forEach { a -> send(a, book(a)); main.post { update(a) { it.copy(sent = book(a).sentCount()) } } } }
+        worker.execute { ACCOUNTS.forEach { a -> send(a, null); main.post { update(a) { it.copy(sent = book(a).sentCount()) } } } }
         tell()
         return true
     }
 
     /** Приложение открыли, а раз в день оно само не сработало: телефон мог запретить работу в фоне. */
-    fun collectIfOld() {
-        val old = LocalDateTime.now().minusHours(AUTO_HOURS)
-        collect(ACCOUNTS.filter { a -> state(a).at.let { it == null || it < old } && state(a).trouble != Trouble.REFUSED })
-    }
+    fun collectIfOld() { if (due() && work.end != End.REFUSED) collect() }
 
     /** Приложение на экране: сбор идёт под постоянным уведомлением, и его можно свернуть. */
     fun collect(accounts: List<Int> = ACCOUNTS) {
@@ -130,31 +173,76 @@ object Engine {
     fun enqueue(accounts: List<Int> = ACCOUNTS): Boolean {
         val ready = accounts.filter { state(it).login == Login.OK && !state(it).busy }
         if (ready.isEmpty()) return false
-        if (!isBusy()) stopping = false
-        ready.forEach { a ->
-            update(a) { it.copy(busy = true, month = null, done = 0, total = 0) }
-            worker.execute { run(a) }
-        }
+        if (!isBusy()) { stopping = false; work = Work(Stage.ASK, number = work.number) }
+        ready.forEachIndexed { i, a -> states[a] = state(a).copy(busy = true, queued = i > 0, month = null, done = 0, total = 0) }
+        tell()
+        worker.execute { batch(ready) }
         return true
     }
 
     fun stop() { stopping = true }
 
-    private fun run(a: Int) {
+    /** Сначала все аккаунты проверяются в ФНС, потом новое уходит на сервер: на экране это две понятные стадии. */
+    private fun batch(accounts: List<Int>) {
+        var found = 0
+        main.post { work = Work(Stage.ASK, number = work.number); tell() }
+        val results = accounts.withIndex().associate { (i, a) ->
+            main.post { update(a) { it.copy(queued = false) } }
+            val first = prefs.getLong("at$a", 0) == 0L
+            val result = run(a, i.toFloat() / accounts.size, 1f / accounts.size) { found++ }
+            // Первый раз собирает долго: не ждём второго аккаунта, чтобы обрыв ничего не задержал.
+            if (first) send(a, result)
+            main.post { states[a] = read(a); tell() }
+            a to result
+        }
+        val waiting = accounts.sumOf { book(it).unsent().size }
+        if (vault.server() != null) main.post { work = work.copy(stage = Stage.SEND, done = 0, total = waiting, part = 0f); tell() }
+        accounts.forEach { send(it, results[it]) }
+        main.post {
+            accounts.forEach { states[it] = read(it) }
+            val s = accounts.map(::state)
+            val end = when {
+                s.any { it.login == Login.LOST } -> End.LOGIN
+                s.any { it.trouble == Trouble.NO_CONNECTION } -> End.OFFLINE
+                s.any { it.trouble == Trouble.REFUSED } -> End.REFUSED
+                vault.server() != null && server() != Server.OK -> End.SERVER
+                found > 0 -> End.NEW
+                else -> End.NONE
+            }
+            work = Work(found = found, end = end, number = work.number + 1)
+            DailyJob.wake(app)
+            tell()
+        }
+    }
+
+    /** Возвращает, что сказать серверу: ok, lost, refused или null, если проверка не закончена. */
+    private fun run(a: Int, from: Float, share: Float, onNew: () -> Unit): String? {
         val book = book(a)
         val edit = prefs.edit()
+        var result: String? = null
         try {
             val session = vault.load(a) ?: throw FnsException.LoginLost("ключ не читается")
             val client = FnsClient(Site.base, HttpTransport, pace, session, { vault.save(a, it) }) { Journal.add("аккаунт $a: $it") }
             val today = LocalDate.now()
             val done = prefs.getStringSet("$MONTHS$a", emptySet()).orEmpty().toMutableSet()
+            val last = prefs.getLong("at$a", 0).takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() }
+            val months = Months.todo(today, done, last)
             var added = 0
-            for (m in Months.todo(today, done)) {
-                val (from, to) = Months.range(m)
+            months.forEachIndexed { i, m ->
+                val (start, end) = Months.range(m)
                 val name = Months.name(m, today)
                 val before = book.count()
-                val r = collect(client, book, from, to, { stopping }) { d, t ->
-                    main.post { update(a) { it.copy(month = name, done = d, total = t, count = book.count()) } }
+                fun part(k: Float) = from + share * (i + k) / months.size
+                val r = collect(client, book, start, end, { stopping }, { new ->
+                    onNew()
+                    // Первый раз «новые» — это весь год: выделять нечего.
+                    if (last != null) news(a).add(new)
+                    main.post { work = work.copy(found = work.found + 1); if (last != null) states[a] = state(a).copy(news = news(a).all()) }
+                }) { d, t ->
+                    main.post {
+                        work = work.copy(stage = if (t > 0) Stage.FETCH else Stage.ASK, done = d, total = t, part = part(if (t > 0) d.toFloat() / t else 0f))
+                        update(a) { it.copy(month = name, done = d, total = t, count = book.count()) }
+                    }
                 }
                 added += book.count() - before
                 if (r.added > 0) Journal.add("аккаунт $a: $name, новых ${r.added}, без товаров ${r.withoutItems}")
@@ -163,30 +251,43 @@ object Engine {
             }
             Journal.add("аккаунт $a: собрано, новых $added, всего ${book.count()}")
             edit.putLong("at$a", System.currentTimeMillis()).putInt("added$a", added).putInt("trouble$a", Trouble.NONE.ordinal)
+            result = "ok"
         } catch (e: Stopped) {
             Journal.add("аккаунт $a: сбор прерван, продолжу позже")
         } catch (e: FnsException.LoginLost) {
             Journal.add("аккаунт $a: вход слетел, ${e.message}")
             edit.putBoolean("lost$a", true).putInt("trouble$a", Trouble.NONE.ordinal)
             Notify.loginLost(app, a)
+            result = "lost"
         } catch (e: FnsException.NoConnection) {
             edit.putInt("trouble$a", Trouble.NO_CONNECTION.ordinal)
         } catch (e: Exception) {
             Journal.add("аккаунт $a: ${e.javaClass.simpleName} ${e.message}")
             edit.putInt("trouble$a", Trouble.REFUSED.ordinal)
+            result = "refused"
         }
         edit.commit()
-        // Собранное уходит на сервер, даже если сбор оборвался.
-        send(a, book)
-        main.post { states[a] = read(a); tell() }
+        return result
     }
 
-    private fun send(a: Int, book: ReceiptBook) {
+    private fun sender(code: ServerCode) = Sender(code.url, code.key, HttpTransport, sent) { Journal.add(it) }
+
+    private fun send(a: Int, result: String?) {
         val code = vault.server() ?: return
+        val book = book(a)
         val result = try {
-            val sender = Sender(code.url, code.key, HttpTransport, sent) { Journal.add(it) }
-            sender.check()
-            sender.send(a, book, { stopping }) { main.post { update(a) { s -> s.copy(sent = book.sentCount()) } } }
+            val sender = sender(code)
+            sender.check(a, result, prefs.getString("name$a", null))
+            sender.reconcile(book)
+            var left = book.unsent().size
+            sender.send(a, book, { stopping }) { now ->
+                val step = left - now
+                left = now
+                main.post {
+                    if (work.stage == Stage.SEND) (work.done + step).let { work = work.copy(done = it, total = maxOf(work.total, it), part = it / maxOf(1f, work.total.toFloat())) }
+                    update(a) { s -> s.copy(sent = book.sentCount()) }
+                }
+            }
             Server.OK
         } catch (e: Stopped) {
             return
