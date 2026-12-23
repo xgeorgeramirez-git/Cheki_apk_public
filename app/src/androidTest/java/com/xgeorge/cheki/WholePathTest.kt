@@ -135,7 +135,7 @@ class WholePathTest {
         shot("6f_settings")
         shell("cmd deviceidle whitelist +${app.packageName}")
         until("телефон разрешил") { Background.allowed(app) }
-        ui { (top() as SettingsActivity).recreate() }
+        top()!!.let { t -> ui { t.recreate() } }
         until("разрешение видно") { top() is SettingsActivity && find("battery") == null && find("probe") != null }
         val was = ui { Engine.lastAuto() }
         click("probe")
@@ -147,7 +147,7 @@ class WholePathTest {
         until("вернулись") { top() != null }
         click0("settings"); until("настройки снова") { top() is SettingsActivity }
         shot("6g_settings_ok")
-        ui { top()!!.finish() }
+        top()!!.let { t -> ui { t.finish() } }
         until("назад на главный") { top() is MainActivity }
         assertFalse("предупреждение ушло", ui { find0("night")!!.isShown })
         DailyJob.anyTime = false
