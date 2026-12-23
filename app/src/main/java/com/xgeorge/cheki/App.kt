@@ -1,6 +1,8 @@
 package com.xgeorge.cheki
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import com.xgeorge.cheki.core.Answer
 import com.xgeorge.cheki.core.Transport
 import java.io.File
@@ -16,10 +18,25 @@ class App : Application() {
             runCatching { Journal.add("сбой: ${e.javaClass.simpleName} ${e.message} ${e.stackTrace.take(4).joinToString()}") }
             system?.uncaughtException(t, e)
         }
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(a: Activity) { shown++ }
+            override fun onActivityStopped(a: Activity) { shown-- }
+            override fun onActivityCreated(a: Activity, b: Bundle?) = Unit
+            override fun onActivityResumed(a: Activity) = Unit
+            override fun onActivityPaused(a: Activity) = Unit
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) = Unit
+            override fun onActivityDestroyed(a: Activity) = Unit
+        })
         Notify.channels(this)
         Engine.start(this)
         DailyJob.plan(this)
         DailyJob.wake(this)
+    }
+
+    companion object {
+        /** Сколько экранов приложения сейчас открыто. Ноль — телефон разбудил его сам. */
+        var shown = 0
+            private set
     }
 }
 

@@ -213,7 +213,7 @@ class MainActivity : Activity() {
         }
         when (road.stage) {
             Stage.ASK -> { say("Спрашиваю ФНС", if (w.found > 0) "Найдено новых: ${w.found}" else "Есть ли новые чеки"); go.show(GoButton.Look.FETCH, "Проверяю ФНС", w.part); return }
-            Stage.FETCH -> { say("Забираю чеки", "Найдено новых: ${w.found}"); go.show(GoButton.Look.FETCH, "Забираю ${w.done} из ${w.total}", w.part); return }
+            Stage.FETCH -> { say("Забираю чеки", if (w.found > 0) "Найдено новых: ${w.found}" else "Есть что забрать"); go.show(GoButton.Look.FETCH, "Забираю ${w.done} из ${w.total}", w.part); return }
             Stage.SEND -> { say("Отправляю на сайт", if (w.total > 0) "Осталось немного" else "Сверяюсь, всё ли на месте"); go.show(GoButton.Look.SEND, if (w.total > 0) "Отправляю ${w.done} из ${w.total}" else "Сверяюсь с сайтом", if (w.total > 0) w.part else .5f); return }
             Stage.IDLE -> Unit
         }

@@ -93,7 +93,7 @@ class SettingsActivity : Activity() {
                     setPadding(dp(16), dp(8), dp(16), dp(24))
                     addView(daily, wide()); addView(code, wide())
                     addView(link("Отправить журнал").apply { tag = "journal"; setOnClickListener { shareJournal() } }, wide())
-                    addView(text("Чеки ${packageManager.getPackageInfo(packageName, 0).versionName}", 14f, 400, Ui.FAINT).apply { textAlignment = View.TEXT_ALIGNMENT_CENTER }, wide())
+                    addView(text("Чеки ${packageManager.getPackageInfo(packageName, 0).versionName}", 14f, 400, Ui.FAINT).apply { gravity = android.view.Gravity.CENTER }, wide())
                 })
             }, wide(0, 1f))
         }
@@ -114,12 +114,12 @@ class SettingsActivity : Activity() {
         val next = Engine.nextWake()?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault()) }
         daily.addView(text(when {
             next == null -> "Начнётся после входа в аккаунт"
-            else -> "Следующая проверка: около ${"%02d:%02d".format(next.hour, next.minute)}, ${if (next.toLocalDate() == today) "сегодня" else "завтра"}. Нажимать ничего не надо."
+            else -> "Следующая проверка ${if (next.toLocalDate() == today) "сегодня" else "завтра"} около ${"%02d:%02d".format(next.hour, next.minute)}. Нажимать ничего не надо."
         }, 15f, 400, Ui.SOFT), wide().apply { topMargin = dp(4) })
 
         item(ready, "Работа без ограничений", if (ready) "Телефон не усыпляет приложение" else "Сейчас телефон может усыпить приложение, и чеки не уйдут", if (ready) null else "Разрешить", "battery") { Background.ask(this) }
         val notes = Notify.manager(this).areNotificationsEnabled()
-        item(notes, "Уведомления", if (notes) "Придёт, если слетит вход в ФНС" else "Без них не узнать, что вход слетел", if (notes) null else "Включить", "notes") { askNotes() }
+        item(notes, "Уведомления", if (notes) "Придут, если слетит вход в ФНС" else "Без них не узнать, что вход слетел", if (notes) null else "Включить", "notes") { askNotes() }
         if (Background.hasOwnRules()) item(null, "Автозапуск", "На вашем телефоне это отдельный переключатель. Найдите в списке «Чеки» и включите. Приложению не видно, включён ли он, поэтому проверьте ниже.", "Открыть", "autostart") { Background.autostart(this) }
 
         val worked = probing > 0 && auto != null && auto.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() > probing
@@ -137,7 +137,7 @@ class SettingsActivity : Activity() {
         code.addView(text("Сайт", 18f, 600).apply { isAccessibilityHeading = true })
         val on = Engine.server()
         item(on == Server.OK, when (on) { Server.OK -> "Подключён"; Server.NEW -> "Не подключён"; Server.DENIED -> "Код не подошёл"; Server.FAILED -> "Не ответил в прошлый раз" },
-            "Поменялся код — скопируйте новый и нажмите", "Вставить код", "server2", code) {
+            "Если код поменялся, скопируйте новый и нажмите", "Вставить код", "server2", code) {
             val clip = getSystemService(ClipboardManager::class.java).primaryClip
             val good = Engine.connect(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString())
             Toast.makeText(this, if (good) "Код вставлен, проверяю" else "Скопировано что-то другое. Скопируйте код сервера целиком", Toast.LENGTH_LONG).show()
