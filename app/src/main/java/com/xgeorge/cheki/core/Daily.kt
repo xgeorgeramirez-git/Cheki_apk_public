@@ -32,22 +32,22 @@ object Daily {
         !missed && (confirmed || !limited && (allowed || worked))
 }
 
-data class NewReceipt(val key: String, val shop: String, val sum: Double)
+data class NewReceipt(val key: String, val shop: String, val sum: Double, val inn: String? = null)
 
 /** Чеки, которые появились, но владелец их ещё не видел. Живут, пока он не откроет список. */
 class NewList(private val file: File) {
     fun all(): List<NewReceipt> = runCatching {
         val a = JSONArray(file.readText())
-        (0 until a.length()).map { a.getJSONObject(it) }.map { NewReceipt(it.getString("k"), it.getString("n"), it.getDouble("s")) }
+        (0 until a.length()).map { a.getJSONObject(it) }.map { NewReceipt(it.getString("k"), it.getString("n"), it.getDouble("s"), it.optString("i").ifEmpty { null }) }
     }.getOrDefault(emptyList())
 
-    fun add(r: ReceiptView) = write(all().filter { it.key != r.key } + NewReceipt(r.key, r.shop, if (r.isRefund) -r.total else r.total))
+    fun add(r: ReceiptView) = write(all().filter { it.key != r.key } + NewReceipt(r.key, r.shop, if (r.isRefund) -r.total else r.total, r.inn))
     fun clear() { file.delete() }
 
     private fun write(l: List<NewReceipt>) {
         val tmp = File(file.path + ".tmp")
         tmp.parentFile?.mkdirs()
-        tmp.writeText(JSONArray(l.takeLast(KEEP).map { JSONObject().put("k", it.key).put("n", it.shop).put("s", it.sum) }).toString())
+        tmp.writeText(JSONArray(l.takeLast(KEEP).map { JSONObject().put("k", it.key).put("n", it.shop).put("s", it.sum).put("i", it.inn) }).toString())
         tmp.renameTo(file)
     }
 

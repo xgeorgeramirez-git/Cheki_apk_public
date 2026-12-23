@@ -46,6 +46,8 @@ class Sender(
     private val key: String,
     private val http: Transport,
     private val sent: SentList,
+    /** Сервер прислал имена магазинов, ИНН → имя. */
+    private val names: (JSONObject) -> Unit = {},
     private val log: (String) -> Unit = {},
 ) {
     /** Возвращает, сколько чеков ушло. */
@@ -93,6 +95,7 @@ class Sender(
         val uids = names.values.toSet()
         val a = try { send("${url.substringBeforeLast('/')}/have", JSONObject().put("uids", JSONArray(uids)).toString()) } catch (e: ServerException) { return 0 }
         val o = runCatching { JSONObject(a.body) }.getOrNull()
+        if (a.code == 200) o?.optJSONObject("names")?.let(this.names)
         val list = o?.optJSONArray("missing")
         if (a.code != 200 || list == null || o.optInt("checked", -1) != uids.size) return 0
         val gone = (0 until list.length()).map(list::getString).toSet() intersect uids

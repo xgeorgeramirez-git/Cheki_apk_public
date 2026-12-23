@@ -14,6 +14,7 @@ import com.xgeorge.cheki.core.ReceiptBook
 import com.xgeorge.cheki.core.ReceiptView
 import com.xgeorge.cheki.core.Sender
 import com.xgeorge.cheki.core.SentList
+import com.xgeorge.cheki.core.Shops
 import com.xgeorge.cheki.core.ServerCode
 import com.xgeorge.cheki.core.ServerException
 import com.xgeorge.cheki.core.Session
@@ -71,6 +72,7 @@ object Engine {
     private lateinit var app: Context
     private lateinit var vault: Vault
     private lateinit var sent: SentList
+    private lateinit var shops: Shops
     private val prefs by lazy { app.getSharedPreferences("state", Context.MODE_PRIVATE) }
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -87,6 +89,7 @@ object Engine {
         app = context.applicationContext
         vault = Vault(app)
         sent = SentList(File(app.filesDir, "sent.txt"))
+        shops = Shops(File(app.filesDir, "shops.json"))
         ACCOUNTS.forEach { states[it] = read(it) }
         // Чеков больше тысячи, это несколько секунд: читаются в стороне от экрана.
         worker.execute { ACCOUNTS.forEach { a -> findLatest(a); main.post { states[a] = state(a).copy(latest = latest[a]) } }; main.post { tell() } }
@@ -113,6 +116,8 @@ object Engine {
     /** Адрес сайта с тратами: он там же, где приёмник чеков. */
     fun home(): String? = vault.server()?.url?.let { Regex("^https?://[^/]+").find(it)?.value }
     fun name(a: Int): String = prefs.getString("name$a", null) ?: "Аккаунт $a"
+    /** Имя магазина, такое же, как на сайте. */
+    fun shop(inn: String?, legal: String) = shops.title(inn, legal)
     private fun news(a: Int) = NewList(File(app.filesDir, "new/$a.json"))
     /** Владелец открыл список: чеки больше не новые. */
     fun seen(a: Int) { news(a).clear(); states[a] = state(a).copy(news = emptyList()); tell() }
@@ -285,7 +290,7 @@ object Engine {
 
     private fun findLatest(a: Int) { runCatching { book(a).all().firstOrNull() }.getOrNull()?.let { latest[a] = it } }
 
-    private fun sender(code: ServerCode) = Sender(code.url, code.key, HttpTransport, sent) { Journal.add(it) }
+    private fun sender(code: ServerCode) = Sender(code.url, code.key, HttpTransport, sent, names = { shops.save(it) }) { Journal.add(it) }
 
     private fun send(a: Int, result: String?) {
         val code = vault.server() ?: return

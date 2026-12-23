@@ -127,14 +127,14 @@ class AccountCard(private val screen: Activity, private val a: Int) : LinearLayo
             ("Добавилось в прошлый раз" to Fmt.count(s.added)).takeIf { s.at != null },
             "Всего чеков" to Fmt.count(s.count),
             ((if (s.sent < s.count) "На сайте, остальные ждут" else "На сайте") to Fmt.count(s.sent)).takeIf { Engine.server() != Server.NEW },
-            s.latest?.let { "Последний чек" to Fmt.receiptDate(it.date, today) },
-            s.latest?.let { it.shop to (if (it.isRefund) "возврат " else "") + Fmt.money(it.total) },
+            s.latest?.let { "Последний чек" to Engine.shop(it.inn, it.shop) + ", " + (if (it.isRefund) "возврат " else "") + Fmt.money(it.total) },
+            s.latest?.let { "Дата чека" to Fmt.receiptDate(it.date, today) },
         )
         facts.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
         while (facts.childCount > rows.size) facts.removeViewAt(facts.childCount - 1)
         while (facts.childCount < rows.size) facts.addView(LinearLayout(context).apply {
             addView(context.text("", 15f, 400, Ui.SOFT), LP(0, WRAP_CONTENT, 1f).apply { marginEnd = context.dp(12) })
-            addView(context.text("", 15f, 600))
+            addView(context.text("", 15f, 600).apply { gravity = Gravity.END; maxWidth = resources.displayMetrics.widthPixels * 6 / 10 })
         }, wide())
         rows.forEachIndexed { i, (name, value) ->
             val row = facts.getChildAt(i) as LinearLayout
@@ -170,7 +170,7 @@ class AccountCard(private val screen: Activity, private val a: Int) : LinearLayo
         addView(DivideLine(context, 0x3318794E), wide(context.dp(1)).apply { topMargin = context.dp(if (news.childCount == 0) 12 else 0) })
         addView(context.row().apply {
             setPadding(0, context.dp(10), 0, context.dp(10))
-            addView(context.text(r.shop, 16f), LP(0, WRAP_CONTENT, 1f).apply { marginEnd = context.dp(12) })
+            addView(context.text(Engine.shop(r.inn, r.shop), 16f), LP(0, WRAP_CONTENT, 1f).apply { marginEnd = context.dp(12) })
             addView(context.text((if (r.sum < 0) "возврат " else "") + Fmt.money(kotlin.math.abs(r.sum)), 16f, 600))
         }, wide())
     }

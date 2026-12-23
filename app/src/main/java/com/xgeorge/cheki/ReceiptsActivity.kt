@@ -20,6 +20,7 @@ import com.xgeorge.cheki.Ui.row
 import com.xgeorge.cheki.Ui.text
 import com.xgeorge.cheki.Ui.wide
 import com.xgeorge.cheki.core.Fmt
+import com.xgeorge.cheki.core.Kind
 import com.xgeorge.cheki.core.ReceiptView
 import java.time.LocalDate
 import kotlin.concurrent.thread
@@ -106,8 +107,9 @@ class ReceiptsActivity : Activity() {
         val new = r.key in fresh
         background = PaperDrawable(resources.displayMetrics.density, if (new) Ui.FRESH else Ui.WHITE)
         setPadding(dp(18), dp(18), dp(18), dp(22))
-        addView(pair(r.shop, Fmt.money(r.total), 18f, 600), wide())
-        val date = Fmt.receiptDate(r.date, LocalDate.now()) + if (r.isRefund) ", возврат" else ""
+        val title = Engine.shop(r.inn, r.shop)
+        addView(pair(title, Fmt.money(r.total), 18f, 600), wide())
+        val date = Fmt.receiptDate(r.date, LocalDate.now()) + if (r.kind == Kind.USUAL) "" else ", " + r.kind.label
         addView(text(if (new) "Новый · $date" else date, 15f, if (new) 600 else 400, if (new) Ui.GREEN else Ui.SOFT))
         addView(DashView(context), wide())
         if (r.items == null) addView(text("ФНС пока не отдала товары, попробую в следующий раз", 15f, 400, Ui.SOFT))
@@ -115,6 +117,7 @@ class ReceiptsActivity : Activity() {
             val q = if (it.quantity == 1.0) "" else " × ${Fmt.quantity(it.quantity)}"
             addView(pair(it.name + q, Fmt.money(it.sum), 15f, 400), wide())
         }
+        if (title != r.shop) addView(text(r.shop, 13f, 400, Ui.FAINT).apply { setPadding(0, dp(4), 0, 0) })
     }
 
     private fun pair(name: String, sum: String, size: Float, weight: Int) = LinearLayout(this).apply {

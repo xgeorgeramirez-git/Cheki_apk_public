@@ -223,12 +223,13 @@ class CoreTest {
         var answer: (Int) -> Answer = { Answer(200, """{"ok":true,"accepted":$it}""") }
         var have = true
         var told = ""
+        var names: JSONObject? = null
         override fun post(url: String, headers: Map<String, String>, body: String): Answer {
             assertEquals("секрет", headers["X-Cheki-Key"])
             if (url.endsWith("/have")) {
                 if (!have) return Answer(404, "404 page not found")
                 val u = JSONObject(body).getJSONArray("uids").let { a -> (0 until a.length()).map(a::getString) }
-                return Answer(200, JSONObject().put("checked", u.size).put("missing", JSONArray(u.filter { it !in got && it.removeSuffix("~") !in got })).toString())
+                return Answer(200, JSONObject().put("checked", u.size).put("missing", JSONArray(u.filter { it !in got && it.removeSuffix("~") !in got })).put("names", names).toString())
             }
             JSONObject(body).let { told = "${it.opt("account")} ${it.opt("state")} ${it.opt("name")}" }
             val r = JSONObject(body).getJSONArray("receipts")
@@ -291,6 +292,38 @@ class CoreTest {
         assertEquals("после перезапуска помнит", 3, sender().send(1, book))
         assertEquals(9 to 9, s.got.toSet().size to s.got.size)
         assertEquals(0 to 0, sender().reconcile(book) to sender().send(1, book))
+    }
+
+    @Test fun `имена магазинов приходят с сайта и переживают перезапуск и пустой ответ`() {
+        val s = FakeServer(); val book = ReceiptBook(dir()); val file = File(dir(), "shops.json"); val list = SentList(File(dir(), "s"))
+        val shops = Shops(file)
+        fun sender() = Sender("https://x/api/receipts", "секрет", s, list, names = { shops.save(it) })
+        collect(client(FakeFns(2)), book, "a", "b"); sender().send(1, book)
+        assertEquals("Ромашка", shops.title("77", "ООО \"РОМАШКА\""))
+        s.names = JSONObject("""{"77":"Цветы у дома"}"""); sender().reconcile(book)
+        assertEquals("Цветы у дома", shops.title("77", "ООО \"РОМАШКА\""))
+        s.names = JSONObject(); sender().reconcile(book)
+        assertEquals("Цветы у дома", Shops(file).title("77", "ООО \"РОМАШКА\""))
+        file.writeText("{оборвано"); assertEquals("Ромашка", Shops(file).title("77", "ООО \"РОМАШКА\""))
+    }
+
+    @Test fun `название магазина без ООО, кавычек и отчества`() {
+        for ((from, to) in mapOf("ООО \"РОМАШКА\"" to "Ромашка", "АО «Группа компаний «Василёк»" to "Василёк", "ИП ИВАНОВА АННА ПЕТРОВНА" to "ИП Иванова",
+            "Общество с ограниченной ответственностью \"Лютик\"" to "Лютик", "ПАО ВЕСНА" to "Весна", "МАОРИ" to "Маори", "ООО" to "ООО", "Пробный магазин" to "Пробный магазин"))
+            assertEquals(from, to, Shops.plain(from))
+    }
+
+    @Test fun `коды перед товаром сняты, числа из названия остались`() {
+        for ((from, to) in mapOf("4607001771562 Молоко" to "Молоко", "000123456 - Хлеб" to "Хлеб", "[M+] Вода" to "Вода", "+-?? Конфеты" to "Конфеты",
+            "200 салфеток" to "200 салфеток", "3000 слов" to "3000 слов", "28SEEDS" to "28SEEDS", "4607001771562" to "4607001771562"))
+            assertEquals(from, to, Shops.goods(from))
+    }
+
+    @Test fun `вид чека — оплата, выдача, возврат`() {
+        fun kind(op: Int, ways: List<Int>, pre: Double) = ReceiptView.of(JSONObject().put("receipt", JSONObject().put("key", "k").put("kktOwnerInn", "77 ")).put("fiscal",
+            JSONObject().put("operationType", op).put("prepaidSum", pre).put("items", JSONArray(ways.map { JSONObject().put("name", "x").put("paymentType", it) })))).also { assertEquals("77", it.inn) }.kind
+        assertEquals(listOf(Kind.PAID, Kind.GIVEN, Kind.USUAL, Kind.REFUND, Kind.USUAL, Kind.USUAL),
+            listOf(kind(1, listOf(1, 1), 0.0), kind(1, listOf(4), 5.0), kind(1, listOf(4), 0.0), kind(2, listOf(1), 0.0), kind(1, listOf(1, 4), 0.0), kind(1, emptyList(), 0.0)))
     }
 
     @Test fun `сверка не верит странным ответам`() {

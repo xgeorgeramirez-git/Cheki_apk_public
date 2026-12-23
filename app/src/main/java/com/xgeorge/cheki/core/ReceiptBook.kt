@@ -58,7 +58,11 @@ class ReceiptBook(private val dir: File) {
 
 data class Item(val name: String, val quantity: Double, val sum: Double)
 
+/** Магазин с доставкой пробивает два чека на один заказ: когда заплатили и когда отдали. */
+enum class Kind(val label: String) { USUAL(""), PAID("оплата заказа"), GIVEN("выдача, оплачено раньше"), REFUND("возврат") }
+
 data class ReceiptView(
+    /** Продавец так, как он записан в чеке. */
     val shop: String,
     val date: String,
     val total: Double,
@@ -66,22 +70,33 @@ data class ReceiptView(
     /** null — ФНС не отдала состав чека. */
     val items: List<Item>?,
     val key: String = "",
+    val inn: String? = null,
+    val kind: Kind = Kind.USUAL,
 ) {
     companion object {
         fun of(o: JSONObject): ReceiptView {
             val r = o.getJSONObject("receipt")
             val f = o.optJSONObject("fiscal")
             val items = f?.optJSONArray("items")
+            val refund = f?.optInt("operationType") == 2
+            val ways = (0 until (items?.length() ?: 0)).map { items!!.getJSONObject(it).optInt("paymentType") }
             return ReceiptView(
                 shop = first(r.text("kktOwner"), f?.text("user"), f?.text("retailPlace")) ?: "Без названия",
                 date = first(f?.text("dateTime"), r.text("createdDate"), r.text("receiveDate")) ?: "",
                 total = f?.optDouble("totalSum")?.takeIf { !it.isNaN() } ?: r.optDouble("totalSum", 0.0),
-                isRefund = f?.optInt("operationType") == 2,
+                isRefund = refund,
                 items = if (f == null) null else (0 until (items?.length() ?: 0)).map {
                     val i = items!!.getJSONObject(it)
-                    Item(i.text("name") ?: "Без названия", i.optDouble("quantity", 1.0), i.optDouble("sum", 0.0))
+                    Item(i.text("name")?.let(Shops::goods) ?: "Без названия", i.optDouble("quantity", 1.0), i.optDouble("sum", 0.0))
                 },
                 key = r.optString("key"),
+                inn = first(r.text("kktOwnerInn"), f?.text("userInn")),
+                kind = when {
+                    refund -> Kind.REFUND
+                    ways.isNotEmpty() && ways.all { it in 1..3 } -> Kind.PAID
+                    (f?.optDouble("prepaidSum", 0.0) ?: 0.0) > 0 -> Kind.GIVEN
+                    else -> Kind.USUAL
+                },
             )
         }
 

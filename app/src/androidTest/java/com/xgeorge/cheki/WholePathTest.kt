@@ -86,10 +86,20 @@ class WholePathTest {
         assertEquals("общий чек ушёл один раз", 14, site.accepted.size)
         assertEquals(14, site.accepted.toSet().size)
         assertEquals("повтор добавил дубли", 0 to 0, ui { Engine.state(1).added to Engine.state(2).added })
+        ui { words(top()!!.window.decorView) }.let { all ->
+            assertTrue("последний чек: магазин и сумма", "Последний чек" in all && all.any { it.endsWith(", 1\u00A0840,50\u00A0₽") })
+            assertTrue("на главном экране нет ООО", all.none { "ООО" in it })
+        }
         shot("5_sent")
 
         click("list1")
         until("список") { top() is ReceiptsActivity && find("receipts") != null }
+        until("чеки нарисованы") { ui { words(find("receipts")!!) }.any { "Лавка у дома" in it } }
+        ui { words(find("receipts")!!) }.let { all ->
+            assertTrue("штрихкод перед товаром", all.none { Regex("^\\d{6,} ").containsMatchIn(it) } && all.any { it.startsWith("Молоко") })
+            assertTrue("продавец по закону — в чеке", "ООО \"ПРОБНЫЕ РЕШЕНИЯ\"" in all)
+            assertTrue("вид чека", all.any { it.endsWith(", выдача, оплачено раньше") })
+        }
         shot("6_receipts")
         assertEquals("ok null", site.told[1])
         top()!!.let { list -> ui { list.finish() } }
@@ -251,6 +261,12 @@ class WholePathTest {
     }
 
     /** Снимок уходит в журнал сборки частями: файлы сборки из рабочей среды не скачать. */
+    private fun words(v: android.view.View): List<String> = when (v) {
+        is android.widget.TextView -> listOf(v.text.toString())
+        is android.view.ViewGroup -> (0 until v.childCount).flatMap { words(v.getChildAt(it)) }
+        else -> emptyList()
+    }
+
     private fun shot(name: String, pause: Long = 3000) {
         // Пока по экрану что-то летит, покоя не дождаться.
         if (pause > 1000 && !ui { Engine.isBusy() }) ins.waitForIdleSync()

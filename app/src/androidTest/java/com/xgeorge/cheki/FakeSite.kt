@@ -74,7 +74,7 @@ class FakeSite {
             if (h["x-cheki-key"] != SERVER_KEY) return json(403, "{}")
             if (path == "/have") {
                 val u = JSONObject(body).getJSONArray("uids").let { a -> (0 until a.length()).map(a::getString) }
-                return json(200, JSONObject().put("checked", u.size).put("missing", JSONArray(u.filter { it !in accepted })).toString())
+                return json(200, JSONObject().put("checked", u.size).put("missing", JSONArray(u.filter { it !in accepted })).put("names", JSONObject().put("7700000001", "Лавка у дома")).toString())
             }
             JSONObject(body).let { o -> if (!o.isNull("state") || !o.isNull("name")) told[o.getInt("account")] = "${o.opt("state")} ${o.opt("name")}" }
             val r = JSONObject(body).getJSONArray("receipts")
@@ -97,14 +97,14 @@ class FakeSite {
             val fit = (0 until accounts[n].receipts + if (n == 0) extra else 0).filter { date(n, it).toString() in b.getString("dateFrom")..b.getString("dateTo") }
             val size = fit.size
             val list = JSONArray()
-            for (i in fit.drop(from).take(10)) list.put(JSONObject().put("key", "$n-$i").put("kktOwner", SHOPS[(i + n) % 3]).put("totalSum", "1840.50").put("fiscalDriveNumber", "ФН").put("fiscalDocumentNumber", fd(n, i)).put("createdDate", "${date(n, i)}T1${i % 10}:05:00"))
+            for (i in fit.drop(from).take(10)) list.put(JSONObject().put("key", "$n-$i").put("kktOwner", SHOPS[(i + n) % 3]).put("kktOwnerInn", "770000000${(i + n) % 3}").put("totalSum", "1840.50").put("fiscalDriveNumber", "ФН").put("fiscalDocumentNumber", fd(n, i)).put("createdDate", "${date(n, i)}T1${i % 10}:05:00"))
             return json(200, JSONObject().put("receipts", list).put("hasMore", from + 10 < size).toString())
         }
         if (path == "/api/v1/receipt/fiscal_data") {
             val i = b.getString("key").substringAfter("-").toInt()
             if (n == 1 && i == 1) return json(422, """{"code":"receipt.fiscaldata.failed"}""")
-            return json(200, """{"dateTime":"${date(n, i)}T1${i % 10}:05:00","fiscalDriveNumber":"ФН","fiscalDocumentNumber":${fd(n, i)},"totalSum":1840.5,"operationType":1,"items":[
-              {"name":"Молоко 3,2% пастеризованное, 1 л","quantity":2,"sum":198},{"name":"Яблоки сезонные","quantity":1.245,"sum":242.5},{"name":"Доставка","quantity":1,"sum":1400}]}""")
+            return json(200, """{"dateTime":"${date(n, i)}T1${i % 10}:05:00","fiscalDriveNumber":"ФН","fiscalDocumentNumber":${fd(n, i)},"totalSum":1840.5,"operationType":1,"prepaidSum":${if (i % 4 == 1) 1840.5 else 0.0},"items":[
+              {"name":"4607001771562 Молоко 3,2% пастеризованное, 1 л","quantity":2,"sum":198},{"name":"Яблоки сезонные","quantity":1.245,"sum":242.5},{"name":"Доставка","quantity":1,"sum":1400}]}""")
         }
         badRequests += path
         return json(404, "{}")
@@ -114,7 +114,7 @@ class FakeSite {
 
     private companion object {
         const val SERVER_KEY = "probnyi-klyuch-0123456789"
-        val SHOPS = listOf("Пробный магазин", "Пробная аптека", "ООО «Пробная доставка продуктов на дом»")
+        val SHOPS = listOf("Пробный магазин", "ООО \"ПРОБНЫЕ РЕШЕНИЯ\"", "ООО «Пробная доставка продуктов на дом»")
         val PAGE = """<!doctype html><meta name=viewport content="width=device-width"><body style="font:20px sans-serif;padding:24px">
           <h2>Пробная страница входа</h2><button id=go onclick="go()" style="font-size:20px;padding:16px">Войти</button><script>
           if(localStorage.getItem('refresh.token'))fetch('/dirty');
