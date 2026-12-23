@@ -32,7 +32,7 @@ class Shops(private val file: File) {
         private val PERSON = Regex("^\\s*(?:ИП|индивидуальный предприниматель)\\s+([\\p{L}-]+)(?:\\s+[\\p{L}-]+){1,3}\\s*$", RegexOption.IGNORE_CASE)
         private val WORD = Regex("\\p{L}+")
         private val MARK = Regex("^(?:\\[[MМ][+-]?]|[+*?#=-]{2,})\\s*")
-        private val CODE = Regex("^(?:\\d{6,14}|\\d{5,}-\\d{4,}|\\d{3,14}\\s+-)\\s+(?=.*[A-Za-zА-Яа-яЁё])")
+        private val CODE = Regex("^(?:\\d{6,14}(?:\\s+-)?|\\d{5,}-\\d{4,}|\\d{3,14}\\s+-)\\s+(?=.*[A-Za-zА-Яа-яЁё])")
 
         fun plain(legal: String): String {
             PERSON.find(legal)?.let { return "ИП " + it.groupValues[1].name() }
