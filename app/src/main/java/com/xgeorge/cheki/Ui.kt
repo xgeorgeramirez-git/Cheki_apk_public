@@ -62,8 +62,8 @@ object Ui {
     fun Context.tile(fill: Int = WHITE, line: Int = LINE, pad: Int = 16) = column().apply {
         background = card(fill, line)
         elevation = dp(3).toFloat()
-        outlineSpotColor = 0x552E281E
-        outlineAmbientColor = 0x222E281E
+        outlineSpotShadowColor = 0x552E281E
+        outlineAmbientShadowColor = 0x222E281E
         setPadding(dp(pad), dp(pad), dp(pad), dp(pad))
     }
     fun Context.card(fill: Int, line: Int, radius: Int = 24) = GradientDrawable().apply {

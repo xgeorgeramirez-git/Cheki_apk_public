@@ -63,7 +63,7 @@ class AccountCard(private val screen: Activity, private val a: Int) : LinearLayo
     init {
         orientation = VERTICAL
         elevation = context.dp(3).toFloat()
-        outlineSpotColor = 0x552E281E
+        outlineSpotShadowColor = 0x552E281E
         setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(4))
         val title = context.row().apply {
             minimumHeight = context.dp(32)
