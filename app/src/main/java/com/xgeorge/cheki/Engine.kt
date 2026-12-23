@@ -129,7 +129,10 @@ object Engine {
     fun nextWake() = if (stuck()) System.currentTimeMillis() + 3 * Daily.HOUR else Daily.next(System.currentTimeMillis(), checks())
     /** Последняя проверка, которую телефон начал сам: доказательство, что работа в фоне разрешена. */
     fun lastAuto(): LocalDateTime? = prefs.getLong("auto", 0).takeIf { it > 0 }?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault()) }
-    fun wentAuto() { if (App.shown == 0) prefs.edit().putLong("auto", System.currentTimeMillis()).commit(); main.post { tell() } }
+    fun wentAuto() { if (App.shown == 0) prefs.edit().putLong("auto", System.currentTimeMillis()).putBoolean("missed", false).commit(); main.post { tell() } }
+    /** Приложение открыли, а сутки назад оно само не сработало. Помнится, пока снова не сработает. */
+    fun noteMissed() { if (Daily.missed(System.currentTimeMillis(), checks())) prefs.edit().putBoolean("missed", true).commit() }
+    fun missed() = prefs.getBoolean("missed", false)
     fun listen(l: () -> Unit) { listeners += l }
     fun forget(l: () -> Unit) { listeners -= l }
     fun book(account: Int) = ReceiptBook(File(app.filesDir, "receipts/$account"))

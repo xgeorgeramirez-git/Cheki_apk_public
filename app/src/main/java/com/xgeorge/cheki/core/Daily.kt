@@ -19,6 +19,15 @@ object Daily {
         due(now, last) -> now + 3 * HOUR
         else -> last.minOf { it!! } + 24 * HOUR
     }
+
+    /** Проверка должна была пройти сама ещё шесть часов назад, но её не было: телефон не дал. */
+    fun missed(now: Long, last: List<Long?>) = last.any { it != null && now - it >= 30 * HOUR }
+
+    /**
+     * Можно ли надеяться на работу в фоне. Прошивки прячут свои переключатели от приложений, поэтому
+     * главное — дело: сработало само и с тех пор не пропускало — значит, всё включено.
+     */
+    fun trusted(limited: Boolean, allowed: Boolean, worked: Boolean, missed: Boolean) = !limited && !missed && (allowed || worked)
 }
 
 data class NewReceipt(val key: String, val shop: String, val sum: Double)

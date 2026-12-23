@@ -29,6 +29,7 @@ import com.xgeorge.cheki.Ui.row
 import com.xgeorge.cheki.Ui.text
 import com.xgeorge.cheki.Ui.tile
 import com.xgeorge.cheki.Ui.wide
+import com.xgeorge.cheki.core.Daily
 import com.xgeorge.cheki.core.Fmt
 import java.time.Instant
 import java.time.LocalDate
@@ -38,13 +39,14 @@ import java.time.ZoneId
 /** Что телефон разрешает приложению, пока оно закрыто. */
 object Background {
     fun allowed(c: Context) = c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName) &&
-        !c.getSystemService(ActivityManager::class.java).isBackgroundRestricted
+        !limited(c)
+    private fun limited(c: Context) = c.getSystemService(ActivityManager::class.java).isBackgroundRestricted
+    fun trusted(c: Context) = Daily.trusted(limited(c), allowed(c), Engine.lastAuto() != null, Engine.missed())
 
     /** Системное окно «Разрешить работу в фоне?». Нет его — страница приложения в настройках. */
     fun ask(a: Activity) {
         val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${a.packageName}"))
-        val limited = a.getSystemService(ActivityManager::class.java).isBackgroundRestricted
-        open(a, if (limited) listOf(about(a), direct) else listOf(direct, about(a)))
+        open(a, if (limited(a)) listOf(about(a), direct) else listOf(direct, about(a)))
     }
 
     private val MAKERS = listOf("xiaomi", "redmi", "poco", "meizu", "huawei", "honor", "oppo", "realme", "oneplus", "vivo", "iqoo", "tecno", "infinix", "itel", "samsung", "asus", "letv")
@@ -107,7 +109,10 @@ class SettingsActivity : Activity() {
 
     private fun draw() {
         val today = LocalDate.now()
-        val ready = Background.allowed(this)
+        val trusted = Background.trusted(this)
+        // Сработало само — значит, переключатели включены, даже если прошивка об этом не говорит.
+        val proven = trusted && Engine.lastAuto() != null
+        val ready = Background.allowed(this) || proven
         val auto = Engine.lastAuto()
         daily.removeAllViews()
         daily.addView(text("Отправка раз в сутки", 18f, 600).apply { isAccessibilityHeading = true })
@@ -117,10 +122,10 @@ class SettingsActivity : Activity() {
             else -> "Следующая проверка ${if (next.toLocalDate() == today) "сегодня" else "завтра"} около ${"%02d:%02d".format(next.hour, next.minute)}. Нажимать ничего не надо."
         }, 15f, 400, Ui.SOFT), wide().apply { topMargin = dp(4) })
 
-        item(ready, "Работа без ограничений", if (ready) "Телефон не усыпляет приложение" else "Сейчас телефон может усыпить приложение, и чеки не уйдут", if (ready) null else "Разрешить", "battery") { Background.ask(this) }
+        item(ready, "Работа без ограничений", if (ready) (if (proven) "Приложение срабатывает само" else "Телефон не усыпляет приложение") else "Сейчас телефон может усыпить приложение, и чеки не уйдут", if (ready) null else "Разрешить", "battery") { Background.ask(this) }
         val notes = Notify.manager(this).areNotificationsEnabled()
         item(notes, "Уведомления", if (notes) "Придут, если слетит вход в ФНС" else "Без них не узнать, что вход слетел", if (notes) null else "Включить", "notes") { askNotes() }
-        if (Background.hasOwnRules()) item(null, "Автозапуск", "На вашем телефоне это отдельный переключатель. Найдите в списке «Чеки» и включите. Приложению не видно, включён ли он, поэтому проверьте ниже.", "Открыть", "autostart") { Background.autostart(this) }
+        if (Background.hasOwnRules()) item(if (proven) true else null, "Автозапуск", if (proven) "Приложение срабатывает само, значит он включён" else "На вашем телефоне это отдельный переключатель: найдите в списке «Чеки» и включите. Приложению он не виден. Уже включили — нажмите «Проверить» ниже.", if (proven) null else "Открыть", "autostart") { Background.autostart(this) }
 
         val worked = probing > 0 && auto != null && auto.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() > probing
         item(

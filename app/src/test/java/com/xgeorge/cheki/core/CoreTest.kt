@@ -319,6 +319,17 @@ class CoreTest {
         assertEquals("не удалось — через три часа", now + 3 * h, Daily.next(now, listOf(now - 40 * h)))
     }
 
+    @Test fun `работе в фоне верим по делу, а не по переключателям`() {
+        val h = Daily.HOUR; val now = 1_000 * h
+        assertTrue("прошивка молчит, но сработало само", Daily.trusted(limited = false, allowed = false, worked = true, missed = false))
+        assertTrue("разрешено, ещё не срабатывало", Daily.trusted(false, true, false, false))
+        assertFalse("ни разрешения, ни дела", Daily.trusted(false, false, false, false))
+        assertFalse("раньше работало, а вчера нет", Daily.trusted(false, true, true, true))
+        assertFalse("телефон запретил фон", Daily.trusted(true, true, true, false))
+        assertFalse("сутки с хвостом — ещё не пропуск", Daily.missed(now, listOf(now - 29 * h, null)))
+        assertTrue(Daily.missed(now, listOf(now - h, now - 30 * h)))
+    }
+
     @Test fun `новые чеки помнятся, пока их не посмотрели`() {
         val f = File(dir(), "new/1.json"); val book = ReceiptBook(dir()); val seen = mutableListOf<String>()
         collect(client(FakeFns(3)), book, "a", "b", found = { NewList(f).add(it); seen += it.key })

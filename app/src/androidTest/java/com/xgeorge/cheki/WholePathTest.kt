@@ -150,6 +150,16 @@ class WholePathTest {
         top()!!.let { t -> ui { t.finish() } }
         until("назад на главный") { top() is MainActivity }
         assertFalse("предупреждение ушло", ui { find0("night")!!.isShown })
+        // Прошивка «не видит» разрешения, как на телефоне владельца: раз сработало само, не пугаем.
+        shell("cmd deviceidle whitelist -${app.packageName}")
+        until("телефон забыл разрешение") { !Background.allowed(app) }
+        click("settings")
+        until("настройки без ложной тревоги") { top() is SettingsActivity && find("probe") != null }
+        assertTrue("кнопки «Разрешить» нет", find("battery") == null)
+        shot("6h_proven")
+        top()!!.let { t -> ui { t.finish() } }
+        until("снова главный") { top() is MainActivity }
+        assertFalse("плашки нет", ui { find0("night")!!.isShown })
         DailyJob.anyTime = false
         val marked = ui { Engine.lastAuto() }
         shell("cmd jobscheduler run -f ${app.packageName} ${DailyJob.ID}"); Thread.sleep(4000)

@@ -47,6 +47,8 @@ class MainActivity : Activity() {
     private lateinit var serverText: TextView
     private lateinit var site: View
     private lateinit var night: View
+    private lateinit var nightTitle: TextView
+    private lateinit var nightText: TextView
     private lateinit var cards: Map<Int, AccountCard>
     private val main = Handler(Looper.getMainLooper())
     private val redraw = { draw() }
@@ -105,11 +107,13 @@ class MainActivity : Activity() {
         }
         content.addView(server, wide())
 
+        nightTitle = text("", 17f, 600, Ui.NOTE_INK)
+        nightText = text("", 15f, 400, Ui.NOTE_INK)
         night = tile(Ui.NOTE, Ui.NOTE_LINE).apply {
             tag = "night"
-            addView(text("Телефон может не дать работать ночью", 17f, 600, Ui.NOTE_INK))
-            addView(text("Чтобы чеки отправлялись раз в сутки сами, разрешите приложению работу в фоне.", 15f, 400, Ui.NOTE_INK), wide().apply { topMargin = dp(4) })
-            addView(button("Разрешить", 17f, 50, 14, Ui.BLUE).apply { setOnClickListener { startActivity(Intent(context, SettingsActivity::class.java)) } }, wide().apply { topMargin = dp(12) })
+            addView(nightTitle)
+            addView(nightText, wide().apply { topMargin = dp(4) })
+            addView(button("Настроить", 17f, 50, 14, Ui.BLUE).apply { setOnClickListener { startActivity(Intent(context, SettingsActivity::class.java)) } }, wide().apply { topMargin = dp(12) })
         }
         content.addView(night, wide())
 
@@ -132,6 +136,7 @@ class MainActivity : Activity() {
         super.onStart()
         Engine.listen(redraw)
         askNotifications()
+        Engine.noteMissed()
         Engine.collectIfOld()
         draw()
     }
@@ -161,7 +166,7 @@ class MainActivity : Activity() {
         val fresh = states.values.sumOf { it.news.size }
         val code = Engine.server()
         val askCode = any && code in listOf(Server.NEW, Server.DENIED)
-        val askNight = any && !Engine.isBusy() && !Background.allowed(this)
+        val askNight = any && !Engine.isBusy() && !Background.trusted(this)
 
         val now = listOf(askCode, askNight, any, states.values.map { listOf(it.news.size.coerceAtMost(7), it.login, it.count > 0, it.trouble == Trouble.REFUSED && !it.busy) })
         if (layout.isNotEmpty() && layout != now && ValueAnimator.areAnimatorsEnabled()) TransitionManager.beginDelayedTransition(content, AutoTransition().setDuration(240).setOrdering(TransitionSet.ORDERING_TOGETHER))
@@ -186,6 +191,9 @@ class MainActivity : Activity() {
             else "Скопируйте код сервера и нажмите кнопку. Это нужно один раз."
         serverText.setTextColor(if (wrongCode) Ui.RED else Ui.SOFT)
         night.visibility = if (askNight) View.VISIBLE else View.GONE
+        nightTitle.text = if (Engine.missed()) "Вчера приложение само не сработало" else "Разрешите работу в фоне"
+        nightText.text = if (Engine.missed()) "Чеки не пропали, сейчас всё догоню. Проверьте разрешения, чтобы это не повторилось."
+            else "Тогда чеки будут отправляться раз в сутки сами. Уже разрешили — нажмите «Проверить» в настройках."
         cards.forEach { (a, c) -> c.show(states.getValue(a)) }
     }
 
