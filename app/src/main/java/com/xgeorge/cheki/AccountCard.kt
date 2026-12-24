@@ -124,11 +124,10 @@ class AccountCard(private val screen: Activity, private val a: Int) : LinearLayo
         val today = LocalDate.now()
         val rows = if (s.count == 0 && s.at == null) emptyList() else listOfNotNull(
             "Последняя проверка" to (s.at?.let { Fmt.moment(it, today) } ?: "ещё не закончена"),
-            ("Добавилось в прошлый раз" to Fmt.count(s.added)).takeIf { s.at != null },
+            // То же число, что на зелёной плашке: сколько пришло с тех пор, как список открывали.
+            ("Новых чеков" to Fmt.count(s.news.size)).takeIf { s.at != null },
             "Всего чеков" to Fmt.count(s.count),
             ((if (s.sent < s.count) "На сайте, остальные ждут" else "На сайте") to Fmt.count(s.sent)).takeIf { Engine.server() != Server.NEW },
-            s.latest?.let { "Последний чек" to Engine.shop(it.inn, it.shop) + ", " + (if (it.isRefund) "возврат " else "") + Fmt.money(it.total) },
-            s.latest?.let { "Дата чека" to Fmt.receiptDate(it.date, today) },
         )
         facts.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
         while (facts.childCount > rows.size) facts.removeViewAt(facts.childCount - 1)

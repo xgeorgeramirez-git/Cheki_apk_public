@@ -90,7 +90,7 @@ class WholePathTest {
         assertEquals(14, site.accepted.toSet().size)
         assertEquals("повтор добавил дубли", 0 to 0, ui { Engine.state(1).added to Engine.state(2).added })
         top()!!.let { t -> ui { words(t.window.decorView) } }.let { all ->
-            assertTrue("последний чек: магазин и сумма", "Последний чек" in all && all.any { it.endsWith(", 1\u00A0840,50\u00A0₽") })
+            assertTrue("последнего чека на карточке нет, новых ноль", all.none { it == "Последний чек" || it == "Дата чека" } && all[all.indexOf("Новых чеков") + 1] == "0")
             assertTrue("на главном экране нет ООО", all.none { "ООО" in it })
         }
         shot("5_sent")
@@ -127,6 +127,7 @@ class WholePathTest {
         assertEquals("новые помечены", 2 to End.NEW, ui { Engine.state(1).news.size to Engine.work.end })
         assertEquals("новые на сервере", 16, site.accepted.toSet().size)
         shot("6c_new")
+        top()!!.let { t -> ui { words(t.window.decorView) } }.let { all -> assertTrue("строка и плашка об одном", "+2" in all && all[all.indexOf("Новых чеков") + 1] == "2") }
         // Сервер восстановили из вчерашней копии: приложение дошлёт пропавшее само.
         val lost = site.accepted.takeLast(5)
         ui { synchronized(site) { site.accepted -= lost.toSet() } }
