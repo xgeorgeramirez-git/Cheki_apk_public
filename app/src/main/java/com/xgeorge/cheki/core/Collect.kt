@@ -12,17 +12,15 @@ class Stopped : Exception("остановлено")
 object Months {
     /** 2026 — первый год учёта. */
     val FIRST: YearMonth = YearMonth.of(2026, 1)
-    /** Чеки доходят до ФНС с опозданием, поэтому последние недели проверяются каждый раз. */
-    private const val RECHECK_DAYS = 35L
 
     /**
      * Что проверить сейчас: от нового месяца к старому. Старые, уже собранные целиком, пропускаются.
-     * Окно считается от последней удачной проверки [last]: приложение могло молчать дольше месяца.
+     * Текущий и прошлый месяц проверяются каждый раз: чеки доходят до ФНС с опозданием. Приложение молчало дольше — с месяца последней удачной проверки [last].
      */
     fun todo(today: LocalDate, done: Set<String>, last: LocalDate? = null): List<YearMonth> {
-        val fresh = minOf(today, last ?: today).minusDays(RECHECK_DAYS)
+        val fresh = minOf(YearMonth.from(today).minusMonths(1), YearMonth.from(last ?: today))
         return generateSequence(YearMonth.from(today)) { it.minusMonths(1) }.takeWhile { it >= FIRST }
-            .filter { it.toString() !in done || it.atEndOfMonth() >= fresh }.toList()
+            .filter { it.toString() !in done || it >= fresh }.toList()
     }
 
     /** «По» — первое число следующего месяца: последний день не выпадет, а повторы отсеются по ключу чека. */

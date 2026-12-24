@@ -85,9 +85,15 @@ class CoreTest {
         assertEquals("заново пришедшие проверятся перед отправкой", 2, book.unsent().size)
     }
 
-    @Test fun `весь период перепроверяется раз в месяц в фоне и реже с экрана`() {
-        val day = 24 * Daily.HOUR
-        assertEquals(listOf(false, true, false, true), listOf(29 to false, 30 to false, 44 to true, 45 to true).map { (d, s) -> Daily.deep(d * day + 5, 5, s) })
+    @Test fun `обычная проверка — текущий и прошлый месяц, в любой день года`() {
+        val all = Months.todo(LocalDate.of(2027, 12, 31), emptySet()).toSet()
+        var d = LocalDate.of(2026, 3, 8)
+        while (d.year < 2028) {
+            val now = java.time.YearMonth.from(d)
+            val got = Months.todo(d, all.filter { it < now }.map { it.toString() }.toSet(), d.minusDays(1))
+            assertEquals("$d", listOf(now, now.minusMonths(1)), got)
+            d = d.plusDays(1)
+        }
     }
 
     @Test fun `повтор ничего не добавляет и не качает товары заново`() {
@@ -204,7 +210,7 @@ class CoreTest {
         assertEquals("недавние проверяются всегда", listOf("2026-12", "2026-11"), Months.todo(d, all.toSet()).map { it.toString() })
         assertEquals("2026-12-01" to "2027-01-01", Months.range(java.time.YearMonth.of(2026, 12)))
         assertEquals(listOf("2027-01", "2026-12"), Months.todo(LocalDate.of(2027, 1, 10), all.toSet()).map { it.toString() })
-        assertEquals("молчало с 10 декабря до марта — декабрь дочитывается", listOf("2027-03", "2027-02", "2027-01", "2026-12", "2026-11"),
+        assertEquals("молчало с 10 декабря до марта — декабрь дочитывается", listOf("2027-03", "2027-02", "2027-01", "2026-12"),
             Months.todo(LocalDate.of(2027, 3, 1), all.toSet(), LocalDate.of(2026, 12, 10)).map { it.toString() })
         assertEquals("часы телефона спешили", 2, Months.todo(d, all.toSet(), LocalDate.of(2030, 1, 1)).size)
         assertEquals("декабрь 2026", Months.name(java.time.YearMonth.of(2026, 12), LocalDate.of(2027, 1, 3)))

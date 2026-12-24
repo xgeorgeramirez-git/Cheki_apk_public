@@ -237,12 +237,12 @@ object Engine {
             val today = LocalDate.now()
             val done = prefs.getStringSet("$MONTHS$a", emptySet()).orEmpty().toMutableSet()
             val last = prefs.getLong("at$a", 0).takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() }
-            val now = System.currentTimeMillis()
-            book.heal().let { if (it > 0) { Journal.add("аккаунт $a: недописанных файлов $it, забираю эти чеки заново"); prefs.edit().putLong("deep$a", 0).commit() } }
+            book.heal().let { if (it > 0) { Journal.add("аккаунт $a: недописанных файлов $it, забираю эти чеки заново"); prefs.edit().putBoolean("again$a", true).commit() } }
             val months = Months.todo(today, done, last)
-            // Давние месяцы проверяются следом: если телефон оборвёт, сегодняшняя проверка уже засчитана.
-            val deep = last != null && (prefs.getLong("deep$a", 0) == 0L || Daily.deep(now, prefs.getLong("deep$a", 0), App.shown > 0))
-            val old = if (deep) Months.todo(today, emptySet()) - months.toSet() else emptyList()
+            // Обычно только текущий и прошлый месяц. Весь период — лишь когда нашёлся недописанный файл: из какого он месяца, неизвестно.
+            // Давние месяцы идут следом: если телефон оборвёт, сегодняшняя проверка уже засчитана.
+            val again = last != null && prefs.getBoolean("again$a", false)
+            val old = if (again) Months.todo(today, emptySet()) - months.toSet() else emptyList()
             var added = 0
             fun check(i: Int, m: java.time.YearMonth) {
                 val (start, end) = Months.range(m)
@@ -270,7 +270,7 @@ object Engine {
             edit.putLong("at$a", System.currentTimeMillis()).putInt("trouble$a", Trouble.NONE.ordinal)
             try {
                 old.forEachIndexed { i, m -> check(months.size + i, m) }
-                if (deep || last == null) edit.putLong("deep$a", now)
+                if (again) edit.remove("again$a")
             } catch (e: FnsException.LoginLost) {
                 throw e
             } catch (e: Exception) {
