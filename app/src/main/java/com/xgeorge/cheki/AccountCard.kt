@@ -102,6 +102,7 @@ class AccountCard(private val screen: Activity, private val a: Int) : LinearLayo
             s.busy -> if (s.month == null) "Проверяю, есть ли новые" else "Проверяю ${s.month}"
             s.login == Login.NONE -> "Вход не выполнен"
             s.login == Login.LOST -> "Вход в ФНС слетел"
+            s.trouble == Trouble.UNTRUSTED -> "Телефон не узнал сайт ФНС"
             s.trouble == Trouble.NO_CONNECTION -> "Нет связи с ФНС"
             s.trouble == Trouble.REFUSED -> "ФНС ответила ошибкой"
             s.at != null -> "Вход в порядке"

@@ -16,6 +16,7 @@
         android:dataExtractionRules="@xml/no_backup"
         android:icon="@mipmap/ic_launcher"
         android:label="Чеки"
+        android:networkSecurityConfig="@xml/network_security"
         android:theme="@style/App"
         android:usesCleartextTraffic="false">
         <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />

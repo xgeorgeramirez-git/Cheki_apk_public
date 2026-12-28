@@ -27,7 +27,8 @@ import java.time.ZoneId
 import java.util.concurrent.Executors
 
 enum class Login { NONE, OK, LOST }
-enum class Trouble { NONE, NO_CONNECTION, REFUSED }
+/** Порядок не менять: номер хранится в телефоне. UNTRUSTED — телефон не узнал сертификат сайта. */
+enum class Trouble { NONE, NO_CONNECTION, REFUSED, UNTRUSTED }
 
 /** NEW — код сервера ещё не вставлен, чеки ждут в телефоне. DENIED — сервер отвечает, но код ему не подошёл. */
 enum class Server { NEW, OK, FAILED, DENIED }
@@ -54,7 +55,7 @@ data class AccountState(
 enum class Stage { IDLE, ASK, FETCH, SEND }
 
 /** Чем кончилось: показывается на кнопке и в заголовке. */
-enum class End { NEW, NONE, LOGIN, OFFLINE, REFUSED, SERVER }
+enum class End { NEW, NONE, LOGIN, OFFLINE, REFUSED, SERVER, UNTRUSTED }
 
 /** Что происходит сейчас. [part] — доля всей работы этой стадии, от 0 до 1. */
 data class Work(val stage: Stage = Stage.IDLE, val done: Int = 0, val total: Int = 0, val part: Float = 0f, val found: Int = 0, val end: End? = null, val number: Int = 0)
@@ -214,6 +215,7 @@ object Engine {
             val s = accounts.map(::state)
             val end = when {
                 s.any { it.login == Login.LOST } -> End.LOGIN
+                s.any { it.trouble == Trouble.UNTRUSTED } -> End.UNTRUSTED
                 s.any { it.trouble == Trouble.NO_CONNECTION } -> End.OFFLINE
                 s.any { it.trouble == Trouble.REFUSED } -> End.REFUSED
                 vault.server() != null && server() != Server.OK -> End.SERVER
@@ -286,7 +288,7 @@ object Engine {
             Notify.loginLost(app, a)
             result = "lost"
         } catch (e: FnsException.NoConnection) {
-            edit.putInt("trouble$a", Trouble.NO_CONNECTION.ordinal)
+            edit.putInt("trouble$a", (if (e.untrusted) Trouble.UNTRUSTED else Trouble.NO_CONNECTION).ordinal)
         } catch (e: Exception) {
             Journal.add("аккаунт $a: ${e.javaClass.simpleName} ${e.message}")
             edit.putInt("trouble$a", Trouble.REFUSED.ordinal)

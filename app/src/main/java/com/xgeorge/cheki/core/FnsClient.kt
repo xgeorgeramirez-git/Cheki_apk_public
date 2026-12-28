@@ -2,8 +2,11 @@ package com.xgeorge.cheki.core
 
 import org.json.JSONObject
 import java.io.IOException
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import javax.net.ssl.SSLPeerUnverifiedException
 
 class Answer(val code: Int, val body: String)
 
@@ -16,7 +19,10 @@ sealed class FnsException(message: String, cause: Throwable? = null) : Exception
     /** ФНС не продлила вход: нужно войти заново. */
     class LoginLost(why: String) : FnsException(why)
     /** До сайта не достучаться: нет сети или мешает VPN. */
-    class NoConnection(cause: IOException) : FnsException("${cause.javaClass.simpleName}: ${cause.message}", cause)
+    class NoConnection(cause: IOException) : FnsException("${cause.javaClass.simpleName}: ${cause.message}", cause) {
+        /** Сайт ответил, но телефон не верит его сертификату. Обрыв посреди рукопожатия сюда не относится. */
+        val untrusted = cause is SSLPeerUnverifiedException || generateSequence<Throwable>(cause) { it.cause }.take(8).any { it is CertificateException || it is CertPathValidatorException }
+    }
     /** Сайт ответил, но не тем, что нужно. Вход при этом цел. */
     class Refused(val code: Int, why: String) : FnsException(why)
 }

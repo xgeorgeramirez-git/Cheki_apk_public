@@ -221,7 +221,8 @@ class MainActivity : Activity() {
         under.text = when {
             Engine.isBusy() && first -> "Первый раз это надолго, до часа. Приложение можно закрыть"
             Engine.isBusy() -> "Приложение можно закрыть"
-            w.end == End.OFFLINE -> "Если включён VPN, выключите его"
+            w.end == End.OFFLINE -> "Проверьте, есть ли интернет"
+            w.end == End.UNTRUSTED -> "Обычно помогает новая версия приложения"
             else -> "Раз в сутки чеки отправляются сами"
         }
         when (road.stage) {
@@ -233,6 +234,7 @@ class MainActivity : Activity() {
         val home = if (Engine.server() == Server.NEW) "Пока ждут в телефоне" else if (waiting > 0) "На сайт уйдут при следующей проверке" else "Уже на сайте"
         val bad = when {
             s.any { it.login == Login.LOST } -> "Нужен вход" to "Чеки не пропадут, они лежат в ФНС"
+            s.any { it.login == Login.OK && it.trouble == Trouble.UNTRUSTED } -> "Телефон не узнал сайт ФНС" to "У сайта новый сертификат. Чеки не пропадут, они лежат в ФНС"
             s.any { it.login == Login.OK && it.trouble == Trouble.NO_CONNECTION } -> "Нет связи с ФНС" to "Чеки не пропадут, проверка повторится сама"
             s.any { it.login == Login.OK && it.trouble == Trouble.REFUSED } -> "ФНС ответила ошибкой" to "Чеки не пропадут, проверка повторится сама"
             Engine.server() == Server.FAILED -> "Сайт не ответил" to "Чеки сохранены в телефоне и уйдут позже"

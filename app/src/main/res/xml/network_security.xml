@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Кому приложение верит на сайте ФНС. Проверка сертификата полная, ничего не отключено.
+  К сертификатам телефона добавлены известные издатели, и только для nalog.ru: остальные адреса проверяются как обычно.
+  Отпечатки сверяет CoreTest. Действует и на окно входа.
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">nalog.ru</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/globalsign_root_r46" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

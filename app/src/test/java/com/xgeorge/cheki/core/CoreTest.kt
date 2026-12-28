@@ -10,8 +10,16 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.time.LocalDate
 import java.time.LocalDateTime
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
+import javax.xml.parsers.DocumentBuilderFactory
 
 /** Поддельная ФНС: ключ доступа истекает, ключ продления меняется при каждом продлении. */
 class FakeFns(val receipts: Int = 23) : Transport {
@@ -114,6 +122,44 @@ class CoreTest {
         assertEquals(2, book.all().size)
         f.before = { null }
         assertEquals(Collected(3, 0), collect(client(f), book, "a", "b"))
+    }
+
+    /** Телефон не узнал сертификат сайта: интернет есть, и «нет связи» было бы неправдой. */
+    @Test fun `недоверие к сертификату отличается от отсутствия связи`() {
+        fun untrusted(e: IOException): Boolean {
+            val f = FakeFns(1)
+            f.before = { throw e }
+            try { client(f).list("a", "b") } catch (x: FnsException.NoConnection) { return x.untrusted }
+            throw AssertionError("ошибка потерялась")
+        }
+        val chain = CertificateException("java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.")
+        assertTrue(untrusted(SSLHandshakeException("Trust anchor for certification path not found.").apply { initCause(chain) }))
+        assertTrue("чужое имя в сертификате", untrusted(SSLPeerUnverifiedException("Hostname mco.nalog.ru not verified")))
+        assertFalse("обрыв посреди рукопожатия", untrusted(SSLHandshakeException("Connection closed by peer")))
+        assertFalse("сеть пропала", untrusted(SSLException("Read error: Connection reset by peer")))
+        assertFalse(untrusted(IOException("нет сети")))
+    }
+
+    /** Дополнительные сертификаты действуют только для nalog.ru, каждый сверен с отпечатком издателя. */
+    @Test fun `доверие расширено только для сайта ФНС и только известным сертификатам`() {
+        val known = mapOf("globalsign_root_r46" to "4fa3126d8d3a11d1c4855a4f807cbad6cf919d3a5a88b03bea2c6372d93c40c9")
+        fun xml(path: String) = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(path)).documentElement
+        fun org.w3c.dom.Element.all(tag: String) = getElementsByTagName(tag).let { l -> (0 until l.length).map { l.item(it) as org.w3c.dom.Element } }
+        val x = xml("src/main/res/xml/network_security.xml")
+        assertEquals("общих послаблений нет", 0, x.all("base-config").size + x.all("debug-overrides").size)
+        val zone = x.all("domain-config").single()
+        assertEquals(listOf("nalog.ru"), zone.all("domain").map { it.textContent.trim() })
+        assertEquals("false", zone.getAttribute("cleartextTrafficPermitted"))
+        val from = zone.all("certificates").map { it.getAttribute("src") }
+        assertEquals(listOf("system") + known.keys.map { "@raw/$it" }, from)
+        assertTrue("обход закрепления не нужен", zone.all("certificates").none { it.hasAttribute("overridePins") })
+        known.forEach { (name, sha) ->
+            val c = CertificateFactory.getInstance("X.509").generateCertificates(File("src/main/res/raw/$name.pem").inputStream()).single() as X509Certificate
+            assertEquals(name, sha, MessageDigest.getInstance("SHA-256").digest(c.encoded).joinToString("") { "%02x".format(it) })
+        }
+        assertTrue("@xml/network_security" in File("src/main/AndroidManifest.xml").readText())
+        // Пробная сборка доверяет тем же сертификатам, иначе проверки на эмуляторе смотрят не на то.
+        assertEquals(from, xml("src/debug/res/xml/local_http.xml").all("certificates").map { it.getAttribute("src") })
     }
 
     @Test fun `истёкший ключ продлевается один раз, новый ключ сразу сохраняется`() {
