@@ -7,6 +7,10 @@
         <trust-anchors>
             <certificates src="system" />
             <certificates src="@raw/globalsign_root_r46" />
+            <certificates src="@raw/globalsign_dv_2025" />
+            <certificates src="@raw/globalsign_dv_e46_2025" />
+            <certificates src="@raw/globalsign_dv_2020" />
+            <certificates src="@raw/globalsign_dv_2018" />
             <certificates src="@raw/mincifry_root" />
         </trust-anchors>
     </domain-config>

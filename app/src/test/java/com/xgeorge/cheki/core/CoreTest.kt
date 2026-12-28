@@ -144,6 +144,10 @@ class CoreTest {
     @Test fun `доверие расширено только для сайта ФНС и только известным сертификатам`() {
         val known = mapOf(
             "globalsign_root_r46" to "4fa3126d8d3a11d1c4855a4f807cbad6cf919d3a5a88b03bea2c6372d93c40c9",
+            "globalsign_dv_2025" to "b59410f367b986e98e53a9789a6580553a74be515211d9f6ecb6e8a11e83aeaa",
+            "globalsign_dv_e46_2025" to "216d556d2f305606357a52f311cb825abbb7227571b3522df0f823600007d2ed",
+            "globalsign_dv_2020" to "762538439509c411c437d3c567563e1378671281fc4a1464add031870843676e",
+            "globalsign_dv_2018" to "9e898ed03fa46969690dad73c7296675045ff9b5a0100a399beb8435a98f5185",
             "mincifry_root" to "d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31",
         )
         fun xml(path: String) = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(path)).documentElement

@@ -2,6 +2,7 @@
 <!--
   Кому приложение верит на сайте ФНС. Проверка сертификата полная, ничего не отключено.
   К сертификатам телефона добавлены известные издатели, и только для nalog.ru: остальные адреса проверяются как обычно.
+  Промежуточные globalsign_dv_* нужны, если сайт не присылает их сам. Сейчас у сайта globalsign_dv_2025.
   Отпечатки сверяет CoreTest. Действует и на окно входа.
 -->
 <network-security-config>
@@ -10,6 +11,10 @@
         <trust-anchors>
             <certificates src="system" />
             <certificates src="@raw/globalsign_root_r46" />
+            <certificates src="@raw/globalsign_dv_2025" />
+            <certificates src="@raw/globalsign_dv_e46_2025" />
+            <certificates src="@raw/globalsign_dv_2020" />
+            <certificates src="@raw/globalsign_dv_2018" />
             <certificates src="@raw/mincifry_root" />
         </trust-anchors>
     </domain-config>
