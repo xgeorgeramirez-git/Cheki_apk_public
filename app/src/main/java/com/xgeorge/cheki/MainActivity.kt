@@ -226,7 +226,7 @@ class MainActivity : Activity() {
 
         val wrong = if (any && !Engine.isBusy()) problem(states) else null
 
-        val now = listOf(askCode, askNight, any, wrong?.title, recent.open, checks.open, Engine.checks.isEmpty(), states.values.map { listOf(it.login, it.count > 0, it.trouble == Trouble.REFUSED && !it.busy) })
+        val now = listOf(askCode, askNight, any, wrong?.title ?: "", recent.open, checks.open, Engine.checks.isEmpty(), states.values.map { listOf(it.login, it.count > 0, it.trouble == Trouble.REFUSED && !it.busy) })
         if (layout.isNotEmpty() && layout != now && ValueAnimator.areAnimatorsEnabled()) TransitionManager.beginDelayedTransition(content, AutoTransition().setDuration(240).setOrdering(TransitionSet.ORDERING_TOGETHER))
         layout = now
 
