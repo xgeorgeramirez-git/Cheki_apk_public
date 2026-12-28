@@ -158,6 +158,7 @@ class MainActivity : Activity() {
 
         recent = Fold(this, "Последние чеки", "recent") { draw() }
         checks = Fold(this, "Проверки", "checks") { draw() }
+        checks.body.setPadding(0, 0, 0, dp(6))
         folds = tile(pad = 0).apply {
             clipToOutline = true
             addView(recent, wide())
