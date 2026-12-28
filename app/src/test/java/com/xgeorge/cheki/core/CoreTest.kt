@@ -142,7 +142,10 @@ class CoreTest {
 
     /** Дополнительные сертификаты действуют только для nalog.ru, каждый сверен с отпечатком издателя. */
     @Test fun `доверие расширено только для сайта ФНС и только известным сертификатам`() {
-        val known = mapOf("globalsign_root_r46" to "4fa3126d8d3a11d1c4855a4f807cbad6cf919d3a5a88b03bea2c6372d93c40c9")
+        val known = mapOf(
+            "globalsign_root_r46" to "4fa3126d8d3a11d1c4855a4f807cbad6cf919d3a5a88b03bea2c6372d93c40c9",
+            "mincifry_root" to "d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31",
+        )
         fun xml(path: String) = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(path)).documentElement
         fun org.w3c.dom.Element.all(tag: String) = getElementsByTagName(tag).let { l -> (0 until l.length).map { l.item(it) as org.w3c.dom.Element } }
         val x = xml("src/main/res/xml/network_security.xml")
