@@ -165,6 +165,7 @@ class MainActivity : Activity() {
             addView(checks, wide())
         }
         content.addView(folds, wide())
+        recent.body.addView(text("Открываю чеки…", 15f, 400, Ui.FAINT).apply { setPadding(dp(16), dp(4), dp(16), dp(16)) }, wide())
         state?.let { recent.open = it.getBoolean("recent"); checks.open = it.getBoolean("checks") }
 
         rows = Engine.ACCOUNTS.associateWith { a -> AccountRow(this, a) }

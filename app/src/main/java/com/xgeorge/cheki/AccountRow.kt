@@ -20,6 +20,7 @@ import com.xgeorge.cheki.Ui.button
 import com.xgeorge.cheki.Ui.card
 import com.xgeorge.cheki.Ui.column
 import com.xgeorge.cheki.Ui.dp
+import com.xgeorge.cheki.Ui.link
 import com.xgeorge.cheki.Ui.row
 import com.xgeorge.cheki.Ui.text
 import com.xgeorge.cheki.Ui.wide
@@ -46,6 +47,11 @@ class AccountRow(private val screen: Activity, private val a: Int) : LinearLayou
         tag = "login$a"
         setOnClickListener { enter(screen, a) }
     }
+    /** ФНС ответила ошибкой: обычно помогает повтор, но сайт мог показать окно, на которое надо ответить. */
+    private val relogin = context.link("Войти заново").apply {
+        tag = "relogin$a"
+        setOnClickListener { enter(screen, a) }
+    }
 
     init {
         orientation = VERTICAL
@@ -70,6 +76,7 @@ class AccountRow(private val screen: Activity, private val a: Int) : LinearLayou
             }, LP(0, WRAP_CONTENT, 1f))
         }, wide())
         addView(login, wide().apply { topMargin = context.dp(10) })
+        addView(relogin, wide())
     }
 
     /** [told] — о входе в этот аккаунт уже сказано в карточке наверху, второй кнопки не надо. */
@@ -93,8 +100,9 @@ class AccountRow(private val screen: Activity, private val a: Int) : LinearLayou
             s.trouble != Trouble.NONE -> "Удачно проверен $good"
             else -> "Проверен $good"
         }
-        // Сайт мог показать новое окно, на которое надо ответить: тогда помогает только повторный вход.
-        login.visibility = if (s.login == Login.NONE || (s.login == Login.LOST && !told) || (s.trouble == Trouble.REFUSED && !s.busy)) View.VISIBLE else View.GONE
+        login.visibility = if (s.login == Login.NONE || (s.login == Login.LOST && !told)) View.VISIBLE else View.GONE
+        relogin.visibility = if (s.login == Login.OK && s.trouble == Trouble.REFUSED && !s.busy) View.VISIBLE else View.GONE
+        relogin.contentDescription = "Войти заново, ${s.name}"
         login.text = if (s.login == Login.NONE) "Войти" else "Войти заново"
         login.contentDescription = "${login.text}, ${s.name}"
 

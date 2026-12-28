@@ -231,7 +231,7 @@ class WholePathTest {
         click("collect")
         until("сайт отвечает заглушкой") { ui { Engine.state(1).trouble == Trouble.REFUSED && !Engine.isBusy() } }
         assertEquals("заглушка — это не слетевший вход", Login.OK, ui { Engine.state(1).login })
-        assertTrue("можно войти заново", ui { find0("login1")!!.isShown && find0("note")!!.isShown })
+        assertTrue("можно войти заново", ui { find0("relogin1")!!.isShown && !find0("login1")!!.isShown && find0("note")!!.isShown })
         shot("7a_refused")
         site.broken = false
 
@@ -241,6 +241,7 @@ class WholePathTest {
         assertEquals("нет связи — это не слетевший вход", Login.OK, ui { Engine.state(1).login })
         assertEquals("в журнале проверок видно", End.OFFLINE.name, ui { Engine.checks.first().end })
         shot("8_offline")
+        click("checks"); Thread.sleep(500); shot("8a_checks")
         Log.i("CHEKI", "journal " + Journal.text().replace("\n", " | "))
     }
 
