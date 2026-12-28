@@ -10,7 +10,6 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -149,30 +148,6 @@ object Ui {
     }
 
     fun ViewGroup.addAll(vararg v: View): ViewGroup { v.forEach(::addView); return this }
-}
-
-/** Белый лист чека: сверху скруглён, снизу ряд отрывных зубцов. */
-class PaperDrawable(private val density: Float, tint: Int = Ui.WHITE) : Drawable() {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint }
-    private val path = Path()
-
-    override fun onBoundsChange(b: android.graphics.Rect) {
-        val r = 20 * density
-        val bite = 5 * density
-        val step = 14 * density
-        path.reset()
-        path.addRoundRect(RectF(b), floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f), Path.Direction.CW)
-        val holes = Path()
-        val n = (b.width() / step).toInt()
-        val start = b.left + (b.width() - n * step) / 2 + step / 2
-        for (i in 0 until n) holes.addCircle(start + i * step, b.bottom.toFloat(), bite, Path.Direction.CW)
-        path.op(holes, Path.Op.DIFFERENCE)
-    }
-
-    override fun draw(c: Canvas) = c.drawPath(path, paint)
-    override fun setAlpha(a: Int) { paint.alpha = a }
-    override fun setColorFilter(f: ColorFilter?) { paint.colorFilter = f }
-    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
 class DashView(c: Context) : View(c) {

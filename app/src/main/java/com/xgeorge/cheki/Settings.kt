@@ -120,7 +120,7 @@ class SettingsActivity : Activity() {
         val next = Engine.nextWake()?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault()) }
         daily.addView(text(when {
             next == null -> "Начнётся после входа в аккаунт"
-            else -> "Следующая проверка ${if (next.toLocalDate() == today) "сегодня" else "завтра"} около ${"%02d:%02d".format(next.hour, next.minute)}. Нажимать ничего не надо."
+            else -> "Следующая проверка ${Fmt.next(next, today)}. Нажимать ничего не надо."
         }, 15f, 400, Ui.SOFT), wide().apply { topMargin = dp(4) })
 
         item(ready, "Работа без ограничений", if (ready) (if (proven) why else "Телефон не усыпляет приложение") else "Сейчас телефон может усыпить приложение, и чеки не уйдут", if (ready) null else "Разрешить", "battery") { Background.ask(this) }

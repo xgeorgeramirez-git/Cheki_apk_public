@@ -18,6 +18,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.widget.Button
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
@@ -34,7 +35,13 @@ import com.xgeorge.cheki.Ui.row
 import com.xgeorge.cheki.Ui.text
 import com.xgeorge.cheki.Ui.tile
 import com.xgeorge.cheki.Ui.wide
+import com.xgeorge.cheki.core.Entry
 import com.xgeorge.cheki.core.Fmt
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var content: LinearLayout
@@ -51,7 +58,21 @@ class MainActivity : Activity() {
     private lateinit var nightTitle: TextView
     private lateinit var nightText: TextView
     private lateinit var nightOk: TextView
-    private lateinit var cards: Map<Int, AccountCard>
+    /** Дорога и кнопка. Когда что-то не вышло, их место занимает [note]. */
+    private lateinit var calm: View
+    private lateinit var note: View
+    private lateinit var noteTitle: TextView
+    private lateinit var noteText: TextView
+    private lateinit var fix: Button
+    private lateinit var again: Button
+    private lateinit var folds: LinearLayout
+    private lateinit var recent: Fold
+    private lateinit var checks: Fold
+    private lateinit var rows: Map<Int, AccountRow>
+    private val loader = Executors.newSingleThreadExecutor()
+    /** Что сейчас в списке последних чеков: поменялось — читаем заново. */
+    private var loaded: Any? = null
+    private var logged: Any? = null
     private val main = Handler(Looper.getMainLooper())
     private val redraw = { draw() }
     /** В буфере оказался не код сервера. */
@@ -92,13 +113,27 @@ class MainActivity : Activity() {
         sub = text("", 14.5f, 400, Ui.FAINT)
         go = GoButton(this).apply { tag = "collect"; setOnClickListener { press() } }
         under = text("", 14f, 400, Ui.FAINT).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) }
-        content.addView(tile().apply {
+        calm = tile().apply {
             addView(road, wide())
             addView(big, wide().apply { topMargin = dp(12); marginStart = dp(4); marginEnd = dp(4) })
             addView(sub, wide().apply { topMargin = dp(3); bottomMargin = dp(14); marginStart = dp(4); marginEnd = dp(4) })
             addView(go, wide())
             addView(under, wide())
-        }, wide())
+        }
+        content.addView(calm, wide())
+
+        noteTitle = display("", 19f, Ui.NOTE_INK).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        noteText = text("", 15f, 400, Ui.NOTE_INK)
+        fix = button("", 17f, 52, 16, Ui.BLUE).apply { tag = "fix" }
+        again = link("Проверить ещё раз").apply { tag = "again"; setOnClickListener { press() } }
+        note = tile(Ui.NOTE, Ui.NOTE_LINE).apply {
+            tag = "note"
+            addView(noteTitle)
+            addView(noteText, wide().apply { topMargin = dp(6) })
+            addView(fix, wide().apply { topMargin = dp(14) })
+            addView(again, wide().apply { topMargin = dp(4) })
+        }
+        content.addView(note, wide())
 
         serverTitle = text("", 18f, 600).apply { isAccessibilityHeading = true }
         serverText = text("", 15.5f, 400, Ui.SOFT)
@@ -121,7 +156,22 @@ class MainActivity : Activity() {
         }
         content.addView(night, wide())
 
-        cards = Engine.ACCOUNTS.associateWith { a -> AccountCard(this, a).also { content.addView(it, wide()) } }
+        recent = Fold(this, "Последние чеки", "recent") { draw() }
+        checks = Fold(this, "Проверки", "checks") { draw() }
+        folds = tile(pad = 0).apply {
+            clipToOutline = true
+            addView(recent, wide())
+            addView(DivideLine(context), wide(dp(1)).apply { marginStart = dp(16); marginEnd = dp(16) })
+            addView(checks, wide())
+        }
+        content.addView(folds, wide())
+        state?.let { recent.open = it.getBoolean("recent"); checks.open = it.getBoolean("checks") }
+
+        rows = Engine.ACCOUNTS.associateWith { a -> AccountRow(this, a) }
+        content.addView(tile().apply {
+            addView(text("Аккаунты", 16f, 600).apply { isAccessibilityHeading = true })
+            rows.values.forEach { addView(it, wide()) }
+        }, wide())
         Ui.fit(root)
         setContentView(root)
         if (state == null) enter()
@@ -144,8 +194,9 @@ class MainActivity : Activity() {
         Engine.collectIfOld()
         draw()
     }
-    override fun onStop() { Engine.forget(redraw); super.onStop() }
-    override fun onDestroy() { main.removeCallbacks(calmDown); super.onDestroy() }
+    override fun onStop() { Engine.forget(redraw); Engine.looked(); super.onStop() }
+    override fun onDestroy() { main.removeCallbacks(calmDown); loader.shutdown(); super.onDestroy() }
+    override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putBoolean("recent", recent.open); o.putBoolean("checks", checks.open) }
 
     /** Один раз, после первого входа: без разрешения не придёт «вход слетел». */
     private fun askNotifications() {
@@ -160,6 +211,7 @@ class MainActivity : Activity() {
         if (Engine.isBusy()) return
         main.removeCallbacks(calmDown); done = false
         go.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        Engine.looked()
         Engine.collect()
     }
 
@@ -172,7 +224,9 @@ class MainActivity : Activity() {
         val askCode = any && code in listOf(Server.NEW, Server.DENIED)
         val askNight = any && !Engine.isBusy() && !Background.trusted(this)
 
-        val now = listOf(askCode, askNight, any, states.values.map { listOf(it.news.size.coerceAtMost(7), it.login, it.count > 0, it.trouble == Trouble.REFUSED && !it.busy) })
+        val wrong = if (any && !Engine.isBusy()) problem(states) else null
+
+        val now = listOf(askCode, askNight, any, wrong?.title, recent.open, checks.open, Engine.checks.isEmpty(), states.values.map { listOf(it.login, it.count > 0, it.trouble == Trouble.REFUSED && !it.busy) })
         if (layout.isNotEmpty() && layout != now && ValueAnimator.areAnimatorsEnabled()) TransitionManager.beginDelayedTransition(content, AutoTransition().setDuration(240).setOrdering(TransitionSet.ORDERING_TOGETHER))
         layout = now
 
@@ -186,7 +240,10 @@ class MainActivity : Activity() {
         }
         was = w
         road.stage = if (Engine.isBusy() && w.stage == Stage.IDLE) Stage.ASK else w.stage
-        head(w, states.values.toList(), any, fresh)
+        calm.visibility = if (wrong == null) View.VISIBLE else View.GONE
+        note.visibility = if (wrong == null) View.GONE else View.VISIBLE
+        if (wrong != null) show(wrong)
+        head(w, states.values.toList(), any)
 
         site.visibility = if (code == Server.NEW) View.GONE else View.VISIBLE
         server.visibility = if (askCode) View.VISIBLE else View.GONE
@@ -199,15 +256,100 @@ class MainActivity : Activity() {
         nightText.text = if (Engine.missed()) "Чеки не пропали, сейчас всё догоню. Проверьте разрешения, чтобы это не повторилось."
             else "Тогда чеки будут отправляться раз в сутки сами."
         nightOk.text = if (Engine.missed()) "Понятно, скрыть" else "Уже включено, скрыть"
-        cards.forEach { (a, c) -> c.show(states.getValue(a)) }
+        rows.forEach { (a, row) -> row.show(states.getValue(a), told = wrong?.account == a) }
+
+        val all = states.values.sumOf { it.count }
+        folds.visibility = if (all > 0 || Engine.checks.isNotEmpty()) View.VISIBLE else View.GONE
+        recent.show(if (fresh == 0) "новых нет" else Fmt.count(fresh, "новый", "новых", "новых"), green = fresh > 0)
+        checks.visibility = if (Engine.checks.isEmpty()) View.GONE else View.VISIBLE
+        folds.getChildAt(1).visibility = checks.visibility
+        val last = Engine.checks.firstOrNull()
+        checks.show(when {
+            Engine.isBusy() -> "идёт сейчас"
+            last == null -> ""
+            last.end in FINE -> moment(last.at)
+            else -> "${moment(last.at)}, не вышло"
+        })
+        // Первый сбор кладёт сотни чеков подряд: пока он идёт, список не перечитывается.
+        if (!Engine.isBusy() || fresh > 0) reload(listOf(all, fresh, states.values.map { it.name }, w.number))
+        if (logged != Engine.checks) { logged = Engine.checks; fillChecks() }
     }
 
-    /** Заголовок, пояснение и кнопка всегда говорят об одном. */
-    private fun head(w: Work, s: List<AccountState>, any: Boolean, fresh: Int) {
+    private fun reload(what: Any) {
+        if (loaded == what) return
+        loaded = what
+        loader.execute {
+            val list = Engine.entries().take(RECENT)
+            runOnUiThread { if (!isDestroyed) fillRecent(list) }
+        }
+    }
+
+    private fun fillRecent(list: List<Entry>) = recent.body.run {
+        removeAllViews()
+        val marked = Engine.ACCOUNTS.flatMap { Engine.state(it).news }.map { it.key }.toSet()
+        list.forEach { e ->
+            val new = e.keys.any { it in marked }
+            addView(DivideLine(context), wide(dp(1)).apply { if (!new) { marginStart = dp(16); marginEnd = dp(16) } })
+            addView(receiptLine(e, new, whole = false).apply { if (new) setBackgroundColor(Ui.FRESH) }, wide())
+        }
+        addView(DivideLine(context), wide(dp(1)).apply { marginStart = dp(16); marginEnd = dp(16) })
+        addView(link("Все чеки").apply { tag = "all"; setOnClickListener { startActivity(Intent(context, ReceiptsActivity::class.java)) } }, wide())
+    }
+
+    private fun fillChecks() = checks.body.run {
+        removeAllViews()
+        Engine.checks.take(CHECKS).forEach { c ->
+            addView(DivideLine(context), wide(dp(1)).apply { marginStart = dp(16); marginEnd = dp(16) })
+            addView(row().apply {
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                addView(Mark(context).apply { kind = if (c.end in FINE) Mark.Kind.OK else Mark.Kind.BAD }, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) })
+                addView(text(moment(c.at).replaceFirstChar(Char::uppercase), 15.5f), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                val why = when (c.end) {
+                    End.LOGIN.name -> "слетел вход"
+                    End.OFFLINE.name -> "нет связи"
+                    End.UNTRUSTED.name -> "не узнал сайт"
+                    End.REFUSED.name -> "ошибка ФНС"
+                    End.SERVER.name -> "сайт не ответил"
+                    End.STOPPED.name -> "прервана"
+                    else -> null
+                }
+                val came = if (c.found > 0) Fmt.count(c.found, "новый", "новых", "новых") else if (why == null) "новых нет" else null
+                addView(text(listOfNotNull(came, why).joinToString(", "), 14.5f, 400, Ui.FAINT))
+            }, wide())
+        }
+    }
+
+    private fun moment(at: Long) = Fmt.at(LocalDateTime.ofInstant(Instant.ofEpochMilli(at), ZoneId.systemDefault()), LocalDate.now())
+
+    /** Что не вышло, цело ли всё и какая кнопка помогает. [account] — в какой аккаунт просит войти. */
+    private class Problem(val title: String, val text: String, val button: String, val more: Boolean = false, val account: Int? = null, val act: () -> Unit)
+
+    private fun problem(s: Map<Int, AccountState>): Problem? {
+        val ready = s.values.filter { it.login == Login.OK }
+        val lost = s.entries.firstOrNull { it.value.login == Login.LOST }
+        return when {
+            lost != null -> Problem("Нужен вход: ${lost.value.name}", "ФНС просит войти заново. Чеки целы, они лежат в ФНС и придут после входа.", "Войти заново", ready.isNotEmpty(), lost.key) { AccountRow.enter(this, lost.key) }
+            ready.any { it.trouble == Trouble.UNTRUSTED } -> Problem("Телефон не узнал сайт ФНС", "У сайта новый сертификат. Чеки целы, они лежат в ФНС и придут позже.", "Скачать новую версию", true) { open(UPDATE) }
+            ready.any { it.trouble == Trouble.NO_CONNECTION } -> Problem("Нет связи с ФНС", "Проверьте, есть ли интернет. Чеки целы, проверка повторится сама.", "Проверить ещё раз") { press() }
+            ready.any { it.trouble == Trouble.REFUSED } -> Problem("ФНС ответила ошибкой", "Чеки целы, проверка повторится сама. Если ошибка не проходит, войдите заново.", "Проверить ещё раз") { press() }
+            Engine.server() == Server.FAILED -> Problem("Сайт не ответил", "Чеки сохранены в телефоне и уйдут на сайт позже сами.", "Проверить ещё раз") { press() }
+            else -> null
+        }
+    }
+
+    private fun show(p: Problem) {
+        if (noteTitle.text.toString() != p.title) noteTitle.text = p.title
+        noteText.text = p.text
+        fix.text = p.button
+        fix.setOnClickListener { p.act() }
+        again.visibility = if (p.more) View.VISIBLE else View.GONE
+    }
+
+    /** Заголовок, пояснение и кнопка всегда говорят об одном. Итог последней проверки остаётся, пока не пройдёт следующая. */
+    private fun head(w: Work, s: List<AccountState>, any: Boolean) {
         val all = s.sumOf { it.count }
         val waiting = s.sumOf { it.count - it.sent }
         val first = Engine.isFirstTime()
-        val word = { n: Int -> Fmt.count(n, "новый чек", "новых чека", "новых чеков") }
         go.visibility = if (any) View.VISIBLE else View.GONE
         under.visibility = go.visibility
         fun say(t: String, d: String, color: Int = Ui.INK) {
@@ -218,52 +360,50 @@ class MainActivity : Activity() {
             big.setTextColor(color)
             sub.text = d
         }
+        val next = Engine.nextWake()?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault()) }
         under.text = when {
             Engine.isBusy() && first -> "Первый раз это надолго, до часа. Приложение можно закрыть"
             Engine.isBusy() -> "Приложение можно закрыть"
-            w.end == End.OFFLINE -> "Проверьте, есть ли интернет"
-            w.end == End.UNTRUSTED -> "Обычно помогает новая версия приложения"
-            else -> "Раз в сутки чеки отправляются сами"
+            next == null || !Background.trusted(this) -> "Чеки проверяются раз в сутки"
+            else -> "Следующая проверка ${Fmt.next(next, LocalDate.now())}"
         }
+        val two = Engine.server() != Server.NEW
         when (road.stage) {
             Stage.ASK -> { say("Спрашиваю ФНС", if (w.found > 0) "Найдено новых: ${w.found}" else "Есть ли новые чеки"); go.show(GoButton.Look.FETCH, "Проверяю ФНС", w.part); return }
-            Stage.FETCH -> { say("Забираю чеки", if (w.found > 0) "Найдено новых: ${w.found}" else "Есть что забрать"); go.show(GoButton.Look.FETCH, "Забираю ${w.done} из ${w.total}", w.part); return }
-            Stage.SEND -> { say("Отправляю на сайт", if (w.total > 0) "Осталось немного" else "Сверяюсь, всё ли на месте"); go.show(GoButton.Look.SEND, if (w.total > 0) "Отправляю ${w.done} из ${w.total}" else "Сверяюсь с сайтом", if (w.total > 0) w.part else .5f); return }
+            Stage.FETCH -> { say("Забираю чеки из ФНС", if (two) "Шаг 1 из 2. Потом отправлю на сайт" else "Найдено новых: ${w.found}"); go.show(GoButton.Look.FETCH, "Забираю ${w.done} из ${w.total}", w.part); return }
+            Stage.SEND -> { say("Отправляю на сайт", if (w.total > 0) "Шаг 2 из 2. Осталось немного" else "Шаг 2 из 2. Сверяюсь, всё ли на месте"); go.show(GoButton.Look.SEND, if (w.total > 0) "Отправляю ${w.done} из ${w.total}" else "Сверяюсь с сайтом", if (w.total > 0) w.part else .5f); return }
             Stage.IDLE -> Unit
         }
-        val home = if (Engine.server() == Server.NEW) "Пока ждут в телефоне" else if (waiting > 0) "На сайт уйдут при следующей проверке" else "Уже на сайте"
-        val bad = when {
-            s.any { it.login == Login.LOST } -> "Нужен вход" to "Чеки не пропадут, они лежат в ФНС"
-            s.any { it.login == Login.OK && it.trouble == Trouble.UNTRUSTED } -> "Телефон не узнал сайт ФНС" to "У сайта новый сертификат. Чеки не пропадут, они лежат в ФНС"
-            s.any { it.login == Login.OK && it.trouble == Trouble.NO_CONNECTION } -> "Нет связи с ФНС" to "Чеки не пропадут, проверка повторится сама"
-            s.any { it.login == Login.OK && it.trouble == Trouble.REFUSED } -> "ФНС ответила ошибкой" to "Чеки не пропадут, проверка повторится сама"
-            Engine.server() == Server.FAILED -> "Сайт не ответил" to "Чеки сохранены в телефоне и уйдут позже"
-            else -> null
-        }
+        val last = Engine.checks.firstOrNull()
+        val home = if (!two) "пока ждут в телефоне" else if (waiting > 0) "на сайт уйдут при следующей проверке" else null
         when {
             !any -> say("Войдите в аккаунты", "Это нужно один раз, дальше всё само")
-            bad != null -> say(bad.first, if (fresh > 0) "${word(fresh)}. ${bad.second}" else bad.second)
-            fresh > 0 -> say(word(fresh), home, Ui.GREEN)
-            w.end == End.NEW -> say(word(w.found), home, Ui.GREEN)
-            done -> say("Новых чеков нет", if (waiting == 0 && Engine.server() == Server.OK) "Всё, что было, уже на сайте" else home)
-            else -> say(if (waiting == 0 && all > 0) "Всё на сайте" else Fmt.count(all, "чек", "чека", "чеков"), if (waiting == 0 && all > 0) Fmt.count(all, "чек", "чека", "чеков") + " всего" else home)
+            last == null -> say(if (waiting == 0 && all > 0) "Всё на сайте" else Fmt.count(all, "чек", "чека", "чеков"), if (waiting == 0 && all > 0) Fmt.count(all, "чек", "чека", "чеков") + " всего" else home?.replaceFirstChar(Char::uppercase) ?: "Проверка ещё не проходила")
+            last.found > 0 -> say(Fmt.arrived(last.found), "${moment(last.at).replaceFirstChar(Char::uppercase)}, ${home ?: if (last.found == 1) "уже на сайте" else "все уже на сайте"}", Ui.GREEN)
+            last.end == End.STOPPED.name -> say("Проверка прервана", "Телефон остановил её ${moment(last.at)}. Продолжится сама")
+            else -> say("Новых чеков нет", "Проверено ${moment(last.at)}, ${home?.let { "чеки $it" } ?: "всё на сайте"}")
         }
-        when {
-            bad != null && s.none { it.login == Login.LOST } -> go.show(GoButton.Look.WARN, "Проверить ещё раз")
-            done -> go.show(GoButton.Look.DONE, if (w.end == End.NEW) "Готово" else "Проверено")
-            else -> go.show(GoButton.Look.IDLE, "Забрать чеки")
-        }
+        if (done) go.show(GoButton.Look.DONE, if (w.end == End.NEW) "Готово" else "Проверено") else go.show(GoButton.Look.IDLE, "Проверить сейчас")
     }
 
     private fun openSite() {
-        val home = Engine.home() ?: return
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(home))) }
+        open(Engine.home() ?: return)
     }
+
+    private fun open(address: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address))) } }
 
     /** Код вставляется один раз: скопировать и нажать кнопку, печатать ничего не надо. */
     private fun pasteCode() {
         val clip = getSystemService(ClipboardManager::class.java).primaryClip
         wrongCode = !Engine.connect(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString())
         draw()
+    }
+
+    private companion object {
+        const val RECENT = 5
+        const val CHECKS = 7
+        const val UPDATE = "https://github.com/xgeorgeramirez-git/Cheki_apk_public/releases/latest"
+        /** Проверка удалась. */
+        val FINE = setOf(End.NEW.name, End.NONE.name)
     }
 }

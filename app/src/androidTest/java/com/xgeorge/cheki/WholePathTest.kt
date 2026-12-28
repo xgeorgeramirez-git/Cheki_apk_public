@@ -90,20 +90,37 @@ class WholePathTest {
         assertEquals(14, site.accepted.toSet().size)
         assertEquals("повтор добавил дубли", 0 to 0, ui { Engine.state(1).added to Engine.state(2).added })
         top()!!.let { t -> ui { words(t.window.decorView) } }.let { all ->
-            assertTrue("последнего чека на карточке нет, новых ноль", all.none { it == "Последний чек" || it == "Дата чека" } && all[all.indexOf("Новых чеков") + 1] == "0")
+            assertTrue("новых ноль", all[all.indexOf("новых") - 1] == "0" && "новых нет" in all)
             assertTrue("на главном экране нет ООО", all.none { "ООО" in it })
+            assertTrue("итог проверки остаётся", "Новых чеков нет" in all && all.any { it.startsWith("Проверено сегодня в ") && it.endsWith("всё на сайте") })
         }
         shot("5_sent")
+        assertFalse("чеки на главном свёрнуты", ui { find0("all")?.isShown ?: false })
+        click("recent"); click("checks")
+        until("последние чеки раскрылись") { ui { find0("all")?.isShown == true } }
+        shot("5a_folds")
+        click("recent"); click("checks")
+        // Закрыли и открыли заново: итог на месте.
+        val said = ui { Engine.checks }
+        assertEquals("проверки записаны на диск", said, com.xgeorge.cheki.core.CheckLog(File(app.filesDir, "checks.json")).all())
 
         click("list1")
         until("список") { top() is ReceiptsActivity && find("receipts") != null }
         until("чеки нарисованы") { find("receipts")!!.let { v -> ui { words(v) } }.any { "Лавка у дома" in it } }
+        assertEquals("открыт список одного аккаунта", true, ui { find0("tab1")!!.isSelected })
+        assertTrue("товары свёрнуты", find("receipts")!!.let { v -> ui { words(v) } }.none { it.startsWith("Молоко") })
+        click("row:0-1")
+        until("товары раскрылись") { find("receipts")!!.let { v -> ui { words(v) } }.any { it.startsWith("Молоко") } }
         find("receipts")!!.let { v -> ui { words(v) } }.let { all ->
             assertTrue("штрихкод перед товаром", all.none { Regex("^\\d{6,} ").containsMatchIn(it) } && all.any { it.startsWith("Молоко") })
             assertTrue("продавец по закону — в чеке", "ООО \"ПРОБНЫЕ РЕШЕНИЯ\"" in all)
-            assertTrue("вид чека", all.any { it.endsWith(", выдача, оплачено раньше") })
+            assertTrue("вид чека", all.any { it.endsWith(" · выдача, оплачено раньше") })
         }
         shot("6_receipts")
+        click("tab0")
+        until("оба аккаунта") { ui { find0("tab0")!!.isSelected } }
+        assertTrue("общий чек один раз и подписан обоими", find("receipts")!!.let { v -> ui { words(v) } }.count { "Аккаунт 1 и Аккаунт 2" in it } == 1)
+        shot("6_all")
         assertEquals("ok null", site.told[1])
         top()!!.let { list -> ui { list.finish() } }
         until("назад") { top() is MainActivity }
@@ -127,19 +144,28 @@ class WholePathTest {
         assertEquals("новые помечены", 2 to End.NEW, ui { Engine.state(1).news.size to Engine.work.end })
         assertEquals("новые на сервере", 16, site.accepted.toSet().size)
         shot("6c_new")
-        top()!!.let { t -> ui { words(t.window.decorView) } }.let { all -> assertTrue("строка и плашка об одном", "+2" in all && all[all.indexOf("Новых чеков") + 1] == "2") }
+        top()!!.let { t -> ui { words(t.window.decorView) } }.let { all ->
+            assertTrue("везде одно число: $all", "2 новых" in all && all[all.indexOf("новых") - 1] == "2" && "Пришло 2 новых чека" in all)
+        }
+        click("recent"); Thread.sleep(800); shot("6c_open"); click("recent")
         // Сервер восстановили из вчерашней копии: приложение дошлёт пропавшее само.
         val lost = site.accepted.takeLast(5)
         ui { synchronized(site) { site.accepted -= lost.toSet() } }
         click("collect")
         until("пропавшие вернулись") { ui { !Engine.isBusy() } && site.accepted.containsAll(lost) }
         assertEquals("без повторов", 16 to 16, site.accepted.size to site.accepted.toSet().size)
-        assertEquals("непосмотренные остались", 2, ui { Engine.state(1).news.size })
+        assertEquals("проверка без новых метку не снимает", 2, ui { Engine.state(1).news.size })
         click("list1")
         until("список с новыми") { top() is ReceiptsActivity && find("receipts") != null }
         shot("6d_new_list")
         top()!!.let { list -> ui { list.finish() } }
-        until("посмотрели — больше не новые") { top() is MainActivity && ui { Engine.state(1).news.isEmpty() } }
+        until("снова главный экран") { top() is MainActivity }
+        assertEquals("посмотрели, а метка осталась", 2, ui { Engine.state(1).news.size })
+        site.extra = 3
+        click("collect")
+        until("пришёл ещё один") { ui { !Engine.isBusy() && Engine.work.found == 1 } }
+        assertEquals("новый только последний", 1, ui { Engine.state(1).news.size })
+        assertEquals("всё дошло", 17, site.accepted.toSet().size)
 
         // Работа в фоне: настройки, расписание, будильник, перезагрузка.
         assertTrue("без разрешения приложение предупреждает", ui { find0("night")!!.isShown })
@@ -187,13 +213,16 @@ class WholePathTest {
         assertTrue("ежедневный сбор назначен", shell("cmd jobscheduler run -f ${app.packageName} ${DailyJob.ID}").contains("Running job"))
         until("сбор по расписанию") { "сбор по расписанию" in Journal.text() }
         until("второй вход слетел") { ui { Engine.state(2).login == Login.LOST && !Engine.isBusy() } }
-        assertEquals("лишнего на сервер не ушло", 16, site.accepted.size)
+        assertEquals("лишнего на сервер не ушло", 17, site.accepted.size)
         assertEquals("сайт знает про слетевший вход", "lost null", site.told[2])
         assertEquals("первый не задет", Login.OK, ui { Engine.state(1).login })
         assertEquals("чеки остались", 3, Engine.book(2).count())
         until("уведомление о входе") { 2 in notes() }
+        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        until("экран объясняет, что делать") { ui { find0("note")?.isShown == true } }
+        assertTrue("сказано, куда войти", top()!!.let { t -> ui { words(t.window.decorView) } }.any { it.startsWith("Нужен вход: ") })
         shot("7_lost")
-        login(2, null)
+        login(2, null, "fix")
         until("вошла заново") { ui { Engine.state(2).login == Login.OK && !Engine.isBusy() } }
         assertFalse("уведомление о входе убрано", 2 in notes())
         assertEquals("чужой вход остался в браузере", 0, site.dirtyLogins)
@@ -202,19 +231,21 @@ class WholePathTest {
         click("collect")
         until("сайт отвечает заглушкой") { ui { Engine.state(1).trouble == Trouble.REFUSED && !Engine.isBusy() } }
         assertEquals("заглушка — это не слетевший вход", Login.OK, ui { Engine.state(1).login })
-        assertTrue("можно войти заново", ui { find0("login1")!!.isShown })
+        assertTrue("можно войти заново", ui { find0("login1")!!.isShown && find0("note")!!.isShown })
+        shot("7a_refused")
         site.broken = false
 
         site.stop()
         click("collect")
         until("нет связи") { ui { Engine.state(1).trouble == Trouble.NO_CONNECTION && !Engine.isBusy() } }
         assertEquals("нет связи — это не слетевший вход", Login.OK, ui { Engine.state(1).login })
+        assertEquals("в журнале проверок видно", End.OFFLINE.name, ui { Engine.checks.first().end })
         shot("8_offline")
         Log.i("CHEKI", "journal " + Journal.text().replace("\n", " | "))
     }
 
-    private fun login(a: Int, picture: String?) {
-        click("login$a")
+    private fun login(a: Int, picture: String?, by: String = "login$a") {
+        click(by)
         until("окно входа") { top() is LoginActivity }
         val w = (top() as LoginActivity).web
         until("страница входа") { ui { (w.context as LoginActivity).ready && w.progress == 100 } }

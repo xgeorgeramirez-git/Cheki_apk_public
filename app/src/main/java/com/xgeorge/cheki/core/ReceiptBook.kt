@@ -39,7 +39,13 @@ class ReceiptBook(private val dir: File) {
 
     private fun whole(f: File) = f.length() > 1 && RandomAccessFile(f, "r").use { it.seek(it.length() - 1); it.read() == '}'.code }
 
-    fun all(): List<ReceiptView> = names().map { ReceiptView.of(raw(it)) }.sortedByDescending { it.date }
+    /** От нового к старому. [cache] помнит прочитанное: за год чеков больше тысячи, а меняются единицы. Нечитаемый файл не мешает остальным. */
+    fun all(cache: MutableMap<String, Cached> = mutableMapOf()): List<ReceiptView> = names().mapNotNull { n ->
+        val f = File(dir, n)
+        val stamp = f.lastModified() to f.length()
+        cache[n]?.takeIf { it.stamp == stamp }?.view
+            ?: runCatching { ReceiptView.of(read(f)) }.getOrNull()?.also { cache[n] = Cached(stamp, it) }
+    }.sortedByDescending { it.date }
 
     fun count() = names().size
     fun sentCount() = dir.list { _, n -> n.endsWith(SENT) }.orEmpty().size
@@ -51,13 +57,7 @@ class ReceiptBook(private val dir: File) {
     /** Сервер потерял этот чек: пусть уйдёт ещё раз. */
     fun unmark(name: String) { mark(name).delete() }
     /** Тот же вид, что у прежней выгрузки из браузера: {count, receipts:[{receipt, fiscal}]}. */
-    fun export(out: java.io.Writer): Int {
-        val n = names()
-        out.write("{\"count\":${n.size},\"receipts\":[")
-        n.forEachIndexed { i, name -> if (i > 0) out.write(","); out.write(raw(name).toString()) }
-        out.write("]}")
-        return n.size
-    }
+    fun export(out: java.io.Writer): Int = export(listOf(this), out)
     fun raw(name: String) = read(File(dir, name))
 
     private fun names(): List<String> = dir.list { _, n -> n.endsWith(".json") }.orEmpty().sorted()
@@ -65,8 +65,28 @@ class ReceiptBook(private val dir: File) {
 
     private fun read(f: File) = JSONObject(f.readText())
 
-    private companion object { const val SENT = ".sent" }
+    companion object {
+        private const val SENT = ".sent"
+
+        fun export(books: List<ReceiptBook>, out: java.io.Writer): Int {
+            val n = books.flatMap { b -> b.names().map { b to it } }
+            out.write("{\"count\":${n.size},\"receipts\":[")
+            n.forEachIndexed { i, (b, name) -> if (i > 0) out.write(","); out.write(b.raw(name).toString()) }
+            out.write("]}")
+            return n.size
+        }
+    }
 }
+
+class Cached(val stamp: Pair<Long, Long>, val view: ReceiptView)
+
+/** Чек в общем списке. Один и тот же чек бывает в обоих аккаунтах: он показывается один раз. */
+data class Entry(val view: ReceiptView, val accounts: List<Int>, val keys: Set<String>)
+
+fun merge(books: Map<Int, List<ReceiptView>>): List<Entry> = books.flatMap { (a, l) -> l.map { a to it } }
+    .groupBy { it.second.uid }.values
+    .map { same -> Entry((same.firstOrNull { it.second.items != null } ?: same.first()).second, same.map { it.first }.distinct(), same.map { it.second.key }.toSet()) }
+    .sortedByDescending { it.view.date }
 
 data class Item(val name: String, val quantity: Double, val sum: Double)
 
@@ -84,6 +104,7 @@ data class ReceiptView(
     val key: String = "",
     val inn: String? = null,
     val kind: Kind = Kind.USUAL,
+    val uid: String = key,
 ) {
     companion object {
         fun of(o: JSONObject): ReceiptView {
@@ -109,6 +130,7 @@ data class ReceiptView(
                     (f?.optDouble("prepaidSum", 0.0) ?: 0.0) > 0 -> Kind.GIVEN
                     else -> Kind.USUAL
                 },
+                uid = uid(r, f),
             )
         }
 

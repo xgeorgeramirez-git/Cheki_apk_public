@@ -34,7 +34,7 @@ object Daily {
 
 data class NewReceipt(val key: String, val shop: String, val sum: Double, val inn: String? = null)
 
-/** Чеки, которые появились, но владелец их ещё не видел. Живут, пока он не откроет список. */
+/** Чеки с меткой «Новый». Живут, пока не придут следующие: просмотр списка их не стирает. */
 class NewList(private val file: File) {
     fun all(): List<NewReceipt> = runCatching {
         val a = JSONArray(file.readText())
@@ -52,4 +52,23 @@ class NewList(private val file: File) {
     }
 
     private companion object { const val KEEP = 200 }
+}
+
+/** Одна проверка: когда закончилась, сколько пришло и чем кончилась. */
+data class Check(val at: Long, val found: Int, val end: String)
+
+/** Журнал проверок, новые сверху. Результат последней виден на экране и после перезапуска. */
+class CheckLog(private val file: File) {
+    fun all(): List<Check> = runCatching {
+        val a = JSONArray(file.readText())
+        (0 until a.length()).map { a.getJSONObject(it) }.map { Check(it.getLong("t"), it.getInt("n"), it.getString("e")) }
+    }.getOrDefault(emptyList())
+
+    fun add(c: Check) {
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(JSONArray((listOf(c) + all()).take(KEEP).map { JSONObject().put("t", it.at).put("n", it.found).put("e", it.end) }).toString())
+        tmp.renameTo(file)
+    }
+
+    private companion object { const val KEEP = 30 }
 }

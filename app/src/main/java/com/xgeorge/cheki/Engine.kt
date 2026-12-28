@@ -3,7 +3,11 @@ package com.xgeorge.cheki
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.xgeorge.cheki.core.Cached
+import com.xgeorge.cheki.core.Check
+import com.xgeorge.cheki.core.CheckLog
 import com.xgeorge.cheki.core.Daily
+import com.xgeorge.cheki.core.Entry
 import com.xgeorge.cheki.core.FnsClient
 import com.xgeorge.cheki.core.FnsException
 import com.xgeorge.cheki.core.Months
@@ -19,6 +23,7 @@ import com.xgeorge.cheki.core.ServerException
 import com.xgeorge.cheki.core.Session
 import com.xgeorge.cheki.core.Stopped
 import com.xgeorge.cheki.core.collect
+import com.xgeorge.cheki.core.merge
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -48,14 +53,14 @@ data class AccountState(
     val name: String = "",
     /** Ждёт, пока проверяется другой аккаунт. */
     val queued: Boolean = false,
-    /** Появились с тех пор, как владелец открывал список. */
+    /** Пришли последними: метка держится, пока не придут следующие. */
     val news: List<NewReceipt> = emptyList(),
 )
 
 enum class Stage { IDLE, ASK, FETCH, SEND }
 
 /** Чем кончилось: показывается на кнопке и в заголовке. */
-enum class End { NEW, NONE, LOGIN, OFFLINE, REFUSED, SERVER, UNTRUSTED }
+enum class End { NEW, NONE, LOGIN, OFFLINE, REFUSED, SERVER, UNTRUSTED, STOPPED }
 
 /** Что происходит сейчас. [part] — доля всей работы этой стадии, от 0 до 1. */
 data class Work(val stage: Stage = Stage.IDLE, val done: Int = 0, val total: Int = 0, val part: Float = 0f, val found: Int = 0, val end: End? = null, val number: Int = 0)
@@ -71,6 +76,11 @@ object Engine {
     private lateinit var vault: Vault
     private lateinit var sent: SentList
     private lateinit var shops: Shops
+    private lateinit var log: CheckLog
+    /** Прошлые проверки, новые сверху. Меняется в главном потоке. */
+    var checks: List<Check> = emptyList()
+        private set
+    private val shelf = ACCOUNTS.associateWith { mutableMapOf<String, Cached>() }
     private val prefs by lazy { app.getSharedPreferences("state", Context.MODE_PRIVATE) }
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -87,6 +97,8 @@ object Engine {
         vault = Vault(app)
         sent = SentList(File(app.filesDir, "sent.txt"))
         shops = Shops(File(app.filesDir, "shops.json"))
+        log = CheckLog(File(app.filesDir, "checks.json"))
+        checks = log.all()
         ACCOUNTS.forEach { states[it] = read(it) }
     }
 
@@ -114,8 +126,17 @@ object Engine {
     /** Имя магазина, такое же, как на сайте. */
     fun shop(inn: String?, legal: String) = shops.title(inn, legal)
     private fun news(a: Int) = NewList(File(app.filesDir, "new/$a.json"))
-    /** Владелец открыл список: чеки больше не новые. */
-    fun seen(a: Int) { news(a).clear(); states[a] = state(a).copy(news = emptyList()); tell() }
+    /** Чеки обоих аккаунтов одним списком. Читает с диска: вызывать не из главного потока. */
+    fun entries(): List<Entry> = synchronized(shelf) { merge(shelf.mapValues { (a, cache) -> book(a).all(cache) }) }
+    /** Владелец видел экран: придут следующие чеки, и прежние перестанут быть новыми. Не видел — копятся. */
+    fun looked() { if (!isBusy()) prefs.edit().putBoolean("looked", true).commit() }
+    /** Первый новый чек этой проверки. */
+    private fun fresh() {
+        if (!prefs.getBoolean("looked", true)) return
+        ACCOUNTS.forEach { news(it).clear() }
+        prefs.edit().putBoolean("looked", false).commit()
+        main.post { ACCOUNTS.forEach { states[it] = state(it).copy(news = emptyList()) } }
+    }
 
     /** Имя видно и на сайте, поэтому сразу уходит на сервер. Нет связи — уйдёт со следующей проверкой. */
     fun rename(a: Int, text: String) {
@@ -219,9 +240,12 @@ object Engine {
                 s.any { it.trouble == Trouble.NO_CONNECTION } -> End.OFFLINE
                 s.any { it.trouble == Trouble.REFUSED } -> End.REFUSED
                 vault.server() != null && server() != Server.OK -> End.SERVER
+                results.values.any { it == null } -> End.STOPPED
                 found > 0 -> End.NEW
                 else -> End.NONE
             }
+            log.add(Check(System.currentTimeMillis(), found, end.name))
+            checks = log.all()
             work = Work(found = found, end = end, number = work.number + 1)
             DailyJob.wake(app)
             tell()
@@ -254,7 +278,7 @@ object Engine {
                 val r = collect(client, book, start, end, { stopping }, { new ->
                     onNew()
                     // Первый раз «новые» — это весь год: выделять нечего.
-                    if (last != null) news(a).add(new)
+                    if (last != null) { fresh(); news(a).add(new) }
                     main.post { work = work.copy(found = work.found + 1); if (last != null) states[a] = state(a).copy(news = news(a).all()) }
                 }) { d, t ->
                     main.post {

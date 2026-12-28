@@ -25,13 +25,33 @@ object Fmt {
         }
     }
 
-    /** Дата из чека: «2026-12-20T18:05:00», с часовым поясом или без. */
-    fun receiptDate(s: String, today: LocalDate): String {
-        val t = runCatching { LocalDateTime.parse(s) }
-            .recoverCatching { OffsetDateTime.parse(s).toLocalDateTime() }
-            .getOrNull() ?: return s
-        return moment(t, today)
+    /** То же внутри фразы: «сегодня в 13:32». */
+    fun at(t: LocalDateTime, today: LocalDate) = moment(t, today).replace(", ", " в ")
+
+    fun time(t: LocalDateTime) = "%02d:%02d".format(t.hour, t.minute)
+
+    /** Когда будет следующая проверка: «завтра около 13:30». */
+    fun next(t: LocalDateTime, today: LocalDate) = when (ChronoUnit.DAYS.between(today, t.toLocalDate())) {
+        0L -> "сегодня"
+        1L -> "завтра"
+        else -> "${t.dayOfMonth} ${MONTHS[t.monthValue - 1]}"
+    } + " около " + time(t)
+
+    /** Заголовок дня в списке. */
+    fun day(d: LocalDate, today: LocalDate) = when (ChronoUnit.DAYS.between(d, today)) {
+        0L -> "Сегодня"
+        1L -> "Вчера"
+        else -> "${d.dayOfMonth} ${MONTHS[d.monthValue - 1]}" + if (d.year == today.year) "" else " ${d.year}"
     }
+
+    /** Дата из чека: «2026-12-20T18:05:00», с часовым поясом или без. */
+    fun parse(s: String): LocalDateTime? = runCatching { LocalDateTime.parse(s) }
+        .recoverCatching { OffsetDateTime.parse(s).toLocalDateTime() }.getOrNull()
+
+    fun receiptDate(s: String, today: LocalDate): String = parse(s)?.let { moment(it, today) } ?: s
+
+    /** «Пришёл 21 новый чек», «Пришло 3 новых чека». */
+    fun arrived(n: Int) = (if (n % 10 == 1 && n % 100 != 11) "Пришёл " else "Пришло ") + count(n, "новый чек", "новых чека", "новых чеков")
 
     fun money(v: Double): String {
         val k = (abs(v) * 100).roundToLong()

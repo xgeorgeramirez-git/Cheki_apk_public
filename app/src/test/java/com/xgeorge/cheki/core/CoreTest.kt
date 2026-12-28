@@ -445,7 +445,53 @@ class CoreTest {
         assertTrue(Daily.missed(now, listOf(now - h, now - 30 * h)))
     }
 
-    @Test fun `новые чеки помнятся, пока их не посмотрели`() {
+    /** Итог проверки не пропадает с экрана, а журнал не растёт без конца. */
+    @Test fun `проверки помнятся, новые сверху`() {
+        val f = File(dir().apply { mkdirs() }, "checks.json")
+        CheckLog(f).add(Check(1000, 3, "NEW")); CheckLog(f).add(Check(2000, 0, "OFFLINE"))
+        assertEquals(listOf(Check(2000, 0, "OFFLINE"), Check(1000, 3, "NEW")), CheckLog(f).all())
+        repeat(50) { CheckLog(f).add(Check(3000L + it, 0, "NONE")) }
+        assertEquals(30 to 3049L, CheckLog(f).all().size to CheckLog(f).all().first().at)
+        f.writeText("испорчен"); assertEquals(emptyList<Check>(), CheckLog(f).all())
+        CheckLog(f).add(Check(1, 1, "NEW")); assertEquals(1, CheckLog(f).all().size)
+    }
+
+    /** Чек, который виден в обоих аккаунтах, в общем списке один, и товары берутся там, где они есть. */
+    @Test fun `общий список без повторов, от нового к старому`() {
+        fun view(key: String, fd: Int, date: String, items: Boolean) = ReceiptView.of(JSONObject()
+            .put("receipt", JSONObject().put("key", key).put("kktOwner", "Лавка").put("totalSum", "10").put("createdDate", date).put("fiscalDriveNumber", "ФН").put("fiscalDocumentNumber", fd))
+            .put("fiscal", if (items) JSONObject().put("items", JSONArray().put(JSONObject().put("name", "Хлеб").put("sum", 10))) else JSONObject.NULL))
+        val l = merge(mapOf(
+            1 to listOf(view("a", 7, "2026-12-20T10:00:00", false), view("b", 8, "2026-12-22T10:00:00", true)),
+            2 to listOf(view("c", 7, "2026-12-20T10:00:00", true), view("d", 9, "2026-12-21T10:00:00", true)),
+        ))
+        assertEquals(listOf("ФН:8", "ФН:9", "ФН:7"), l.map { it.view.uid })
+        assertEquals(listOf(listOf(1), listOf(2), listOf(1, 2)), l.map { it.accounts })
+        assertEquals(setOf("a", "c") to 1, l[2].keys to l[2].view.items?.size)
+    }
+
+    @Test fun `прочитанное не читается заново, но пришедшие товары видны`() {
+        val d = dir(); val book = ReceiptBook(d); val cache = mutableMapOf<String, Cached>()
+        val r = JSONObject().put("key", "k").put("kktOwner", "Лавка").put("totalSum", "10").put("createdDate", "2026-12-20T10:00:00")
+        book.put(r, null)
+        assertNull(book.all(cache).single().items)
+        assertTrue("второй раз тот же самый", book.all(cache).single() === book.all(cache).single())
+        book.put(r, JSONObject().put("items", JSONArray().put(JSONObject().put("name", "Хлеб").put("sum", 10))))
+        assertEquals(1, book.all(cache).single().items?.size)
+        File(d, "0bad.json").writeText("{мусор}")
+        assertEquals("нечитаемый файл не мешает остальным", 1, book.all(cache).size)
+    }
+
+    @Test fun `фразы о времени и числе`() {
+        val d = LocalDate.of(2026, 12, 31)
+        assertEquals("сегодня в 13:32", Fmt.at(LocalDateTime.of(2026, 12, 31, 13, 32), d))
+        assertEquals("завтра около 13:05", Fmt.next(LocalDateTime.of(2027, 1, 1, 13, 5), d))
+        assertEquals("сегодня около 23:00", Fmt.next(LocalDateTime.of(2026, 12, 31, 23, 0), d))
+        assertEquals(listOf("Сегодня", "Вчера", "26 декабря", "31 декабря 2025"), listOf(d, d.minusDays(1), LocalDate.of(2026, 12, 26), LocalDate.of(2025, 12, 31)).map { Fmt.day(it, d) })
+        assertEquals(listOf("Пришёл 1 новый чек", "Пришло 3 новых чека", "Пришло 11 новых чеков", "Пришёл 21 новый чек"), listOf(1, 3, 11, 21).map(Fmt::arrived))
+    }
+
+    @Test fun `новые чеки помнятся, пока не придут следующие`() {
         val f = File(dir(), "new/1.json"); val book = ReceiptBook(dir()); val seen = mutableListOf<String>()
         collect(client(FakeFns(3)), book, "a", "b", found = { NewList(f).add(it); seen += it.key })
         assertEquals(3 to 3, NewList(f).all().size to seen.toSet().size)

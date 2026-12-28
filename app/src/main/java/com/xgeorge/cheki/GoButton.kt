@@ -20,11 +20,11 @@ import com.xgeorge.cheki.Ui.dp
 
 /**
  * Главная кнопка. Она же показывает работу: синяя полоса — забираю из ФНС, зелёная — отправляю на сайт,
- * потом галочка. Жёлтая — что-то не вышло, можно повторить.
+ * потом галочка. Если что-то не вышло, вместо неё на экране жёлтая карточка (MainActivity).
  */
 class GoButton(c: Context) : View(c) {
     enum class Look(val back: Int, val ink: Int) {
-        IDLE(Ui.CORAL, Ui.WHITE), FETCH(0xFFE4EEF4.toInt(), Ui.INK), SEND(0xFFE3F0E8.toInt(), Ui.INK), DONE(Ui.GREEN, Ui.WHITE), WARN(0xFFFFE9B8.toInt(), Ui.NOTE_INK)
+        IDLE(Ui.CORAL, Ui.WHITE), FETCH(0xFFE4EEF4.toInt(), Ui.INK), SEND(0xFFE3F0E8.toInt(), Ui.INK), DONE(Ui.GREEN, Ui.WHITE)
     }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -100,10 +100,6 @@ class GoButton(c: Context) : View(c) {
             c.restore()
         } else inscription(c, look.ink)
         c.restore()
-        if (look == Look.WARN) {
-            icon.color = Ui.NOTE_LINE; icon.strokeWidth = context.dp(1).toFloat(); icon.pathEffect = null
-            c.drawPath(round, icon)
-        }
     }
 
     private fun inscription(c: Canvas, color: Int) {
@@ -119,8 +115,7 @@ class GoButton(c: Context) : View(c) {
         val p = Path()
         when (look) {
             Look.DONE -> { p.moveTo(5f, 12.5f); p.lineTo(9.5f, 17f); p.lineTo(19f, 7f); PathMeasure(p, false).let { m -> Path().also { m.getSegment(0f, m.length * tick, it, true) } }.let { c.drawPath(it, icon) } }
-            Look.WARN -> { p.addArc(5f, 5f, 19f, 19f, 0f, -300f); p.moveTo(17f, 3f); p.lineTo(17f, 7f); p.lineTo(13f, 7f); c.drawPath(p, icon) }
-            else -> { p.moveTo(12f, 4f); p.lineTo(12f, 15f); p.moveTo(7f, 10.5f); p.lineTo(12f, 15.5f); p.lineTo(17f, 10.5f); p.moveTo(5f, 20f); p.lineTo(19f, 20f); c.drawPath(p, icon) }
+            else -> { p.addArc(5f, 5f, 19f, 19f, 0f, -300f); p.moveTo(17f, 3f); p.lineTo(17f, 7f); p.lineTo(13f, 7f); c.drawPath(p, icon) }
         }
         c.restore()
     }
